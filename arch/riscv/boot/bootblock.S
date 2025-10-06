@@ -17,25 +17,35 @@ main:
 	fence
 
 	// TODO: [p1-task1] call BIOS to print string "It's bootblock!"
+  li a7, BIOS_PUTSTR  // fucntion id for bios_putstr(char *str)
+  la a0, msg  // char *str
+  jal bios_func_entry
 
 
 	// TODO: [p1-task2] call BIOS to read kernel in SD card
+  li a7, BIOS_SDREAD  // function id for sd_read
+  li a0, kernel  // mem_address
+  li a1, os_size_loc
+  lh a1, (a1)  // num_of_blocks
+  li a2, 1  // block_id
+  jal bios_func_entry
 
 
 	// TODO: [p1-task4] load task-related arguments and pass them to kernel
 
 
 	// TODO: [p1-task2] jump to kernel to start UCAS-OS
+  j kernel
 
 	/************************************************************/
 	/* Do not touch this comment. Reserved for future projects. */
 	/************************************************************/
 // while(1) --> stop here
 stop:
-	j stop
+j stop
 	nop
 
 .data
 
-msg: .string "It's a bootloader...\n\r"
+msg: .string "It's zhangjunwei's bootloader...\n\r"
 
