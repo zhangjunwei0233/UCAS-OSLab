@@ -129,6 +129,11 @@ static void create_image(int nfiles, char *files[])
          */
         if (strcmp(*files, "bootblock") == 0) {
             write_padding(img, &phyaddr, SECTOR_SIZE);
+        } else {
+            // pad kernal and user programs to 15 sectors
+            int program_size = 15 * SECTOR_SIZE;
+            int new_phyaddr = SECTOR_SIZE + ((phyaddr - SECTOR_SIZE) / program_size + ((phyaddr - SECTOR_SIZE) % program_size != 0)) * program_size;
+            write_padding(img, &phyaddr, new_phyaddr);
         }
 
         fclose(fp);
@@ -215,6 +220,10 @@ static void write_img_info(int nbytes_kernel, task_info_t *taskinfo,
 {
     // TODO: [p1-task3] & [p1-task4] write image info to some certain places
     // NOTE: os size, infomation about app-info sector(s) ...
+    short sectors = NBYTES2SEC(nbytes_kernel);
+    fseek(img, OS_SIZE_LOC, SEEK_SET);
+    fwrite(&sectors, sizeof(short), 1, img);
+    fwrite(&tasknum, sizeof(short), 1, img);
 }
 
 /* print an error message and exit */

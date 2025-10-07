@@ -76,18 +76,29 @@ int main(void)
     bios_putstr("Hello OS!\n\r");
     bios_putstr(buf);
 
-    while (1) {
-      // Read character
-      int ch;
-      do {
-        ch = bios_getchar();
-      } while (ch == -1);
-      // Output to screen
-      bios_putchar(ch);
-    }
-
     // TODO: Load tasks by either task id [p1-task3] or task name [p1-task4],
     //   and then execute them.
+
+    // Read task_num
+    uint64_t bootblock_end_loc = 0x50200200; // Defined in createimage.c
+    uint64_t task_num_loc = bootblock_end_loc - 2;
+    int task_num = (int)*(short *)task_num_loc;
+
+    // Execute user programs
+    while (1) {
+      // Read character
+        int ch;
+        do {
+            ch = bios_getchar();
+        } while (ch == -1);
+
+        if (ch >= '0' && ch < task_num + '0') { // Valid task id
+            void (*handler)() = (void (*)())load_task_img(ch - '0');
+            handler();
+        } else {  // Invalid task id
+            bios_putstr("Invalid task id!\n");
+        }
+    }
 
     // Infinite while loop, where CPU stays in a low-power state (QAQQQQQQQQQQQ)
     while (1)
