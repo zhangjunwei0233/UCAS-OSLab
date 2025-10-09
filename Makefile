@@ -158,8 +158,9 @@ elf: $(ELF_BOOT) $(ELF_MAIN) $(ELF_USER)
 # Host Linux Rules
 # -----------------------------------------------------------------------
 
+# Use host library to build createimage
 $(ELF_CREATEIMAGE): $(SRC_CREATEIMAGE)
-	$(HOST_CC) $(SRC_CREATEIMAGE) -o $@ -ggdb -Wall
+	$(HOST_CC) $(SRC_CREATEIMAGE) -DBUILD_ON_HOST -Iinclude -o $@ -ggdb -Wall
 
 image: $(ELF_CREATEIMAGE) $(ELF_BOOT) $(ELF_MAIN) $(ELF_USER)
 	cd $(DIR_BUILD) && ./$(<F) --extended $(filter-out $(<F), $(^F))

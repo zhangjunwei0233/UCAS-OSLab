@@ -7,12 +7,14 @@
 #include <type.h>
 
 #define VERSION_BUF 50
+#define INPUT_BUF_LEN 64
 
 int version = 2; // version must between 0 and 9
 char buf[VERSION_BUF];
 
 // Task info array
 task_info_t tasks[TASK_MAXNUM];
+short task_num = 0;
 
 static int bss_check(void)
 {
@@ -38,8 +40,48 @@ static void init_jmptab(void)
 
 static void init_task_info(void)
 {
-    // TODO: [p1-task4] Init 'tasks' array via reading app-info sector
-    // NOTE: You need to get some related arguments from bootblock first
+    uint32_t appinfo_size =
+        *(uint32_t *)BOOT_INFO_ADDR(BOOT_INFO_APPINFO_SIZE_OFFSET);
+    uint32_t appinfo_offset =
+        *(uint32_t *)BOOT_INFO_ADDR(BOOT_INFO_APPINFO_OFFSET_OFFSET);
+    task_num = *(short *)BOOT_INFO_ADDR(BOOT_INFO_TASKNUM_OFFSET);
+
+    memset(tasks, 0, sizeof(tasks));
+
+    if (task_num <= 0) {
+        return;
+    }
+
+    if (task_num > TASK_MAXNUM) {
+        task_num = TASK_MAXNUM;
+    }
+
+    if (appinfo_size > sizeof(task_info_t) * TASK_MAXNUM) {
+        appinfo_size = sizeof(task_info_t) * TASK_MAXNUM;
+    }
+
+    uint32_t sector = appinfo_offset / SECTOR_SIZE;
+    uint32_t sector_offset = appinfo_offset % SECTOR_SIZE;
+    uint32_t bytes_to_read = sector_offset + appinfo_size;
+    uint32_t sector_cnt = NBYTES2SEC(bytes_to_read);
+
+    if (sector_cnt == 0) {
+        task_num = 0;
+        return;
+    }
+
+    static uint8_t raw_info_buf[SECTOR_SIZE * 8];
+
+    bios_sd_read((unsigned)(uintptr_t)raw_info_buf, sector_cnt, sector);
+    memcpy((uint8_t *)tasks, raw_info_buf + sector_offset, appinfo_size);
+
+    bios_putstr("Available apps:\n\r");
+    for (int i = 0; i < task_num; ++i) {
+        tasks[i].name[TASK_NAME_LEN - 1] = '\0';
+        bios_putstr("  - ");
+        bios_putstr(tasks[i].name);
+        bios_putstr("\n\r");
+    }
 }
 
 /************************************************************/
@@ -76,28 +118,51 @@ int main(void)
     bios_putstr("Hello OS!\n\r");
     bios_putstr(buf);
 
-    // TODO: Load tasks by either task id [p1-task3] or task name [p1-task4],
-    //   and then execute them.
+    char input_buf[INPUT_BUF_LEN];
 
-    // Read task_num
-    uint64_t bootblock_end_loc = 0x50200200; // Defined in createimage.c
-    uint64_t task_num_loc = bootblock_end_loc - 2;
-    int task_num = (int)*(short *)task_num_loc;
-
-    // Execute user programs
     while (1) {
-      // Read character
-        int ch;
-        do {
-            ch = bios_getchar();
-        } while (ch == -1);
-
-        if (ch >= '0' && ch < task_num + '0') { // Valid task id
-            void (*handler)() = (void (*)())load_task_img(ch - '0');
-            handler();
-        } else {  // Invalid task id
-            bios_putstr("Invalid task id!\n");
+        bios_putstr("Select app> ");
+        int len = 0;
+        while (1) {
+            int ch = bios_getchar();
+            if (ch == -1) {
+                continue;
+            }
+            if (ch == '\r' || ch == '\n') {
+                bios_putstr("\n\r");
+                break;
+            }
+            if ((ch == '\b' || ch == 127)) {
+                if (len > 0) {
+                    len--;
+                    bios_putstr("\b \b");
+                }
+                continue;
+            }
+            if (len < INPUT_BUF_LEN - 1) {
+                input_buf[len++] = (char)ch;
+                bios_putchar(ch);
+            }
         }
+        input_buf[len] = '\0';
+
+        if (len == 0) {
+            continue;
+        }
+
+        uint64_t entry = load_task_img(input_buf);
+        if (entry == 0) {
+            bios_putstr("Unknown app. Available:\n\r");
+            for (int i = 0; i < task_num; ++i) {
+                bios_putstr("  - ");
+                bios_putstr(tasks[i].name);
+                bios_putstr("\n\r");
+            }
+            continue;
+        }
+
+        void (*handler)() = (void (*)())entry;
+        handler();
     }
 
     // Infinite while loop, where CPU stays in a low-power state (QAQQQQQQQQQQQ)
