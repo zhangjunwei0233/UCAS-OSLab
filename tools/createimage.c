@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "../include/os/task.h"
+#include "../include/os/batch.h"
 
 #define IMAGE_FILE "./image"
 #define ARGS "[--extended] [--vm] <bootblock> <executable-file> ..."
@@ -36,6 +37,7 @@ static void write_segment(Elf64_Phdr phdr, FILE *fp, FILE *img, int *phyaddr);
 static void write_padding(FILE *img, int *phyaddr, int new_phyaddr);
 static void write_img_info(int nbytes_kernel, short tasknum,
                            uint32_t appinfo_offset, uint32_t appinfo_size,
+                           uint32_t batch_offset, uint32_t batch_size,
                            FILE *img);
 
 int main(int argc, char **argv)
@@ -78,6 +80,8 @@ static void create_image(int nfiles, char *files[])
     int phyaddr = 0;
     uint32_t appinfo_offset = 0;
     uint32_t appinfo_size = 0;
+    uint32_t batch_offset = 0;
+    const uint32_t batch_size = BATCH_FILE_SECTOR_COUNT * SECTOR_SIZE;
     FILE *fp = NULL, *img = NULL;
     Elf64_Ehdr ehdr;
     Elf64_Phdr phdr;
@@ -172,7 +176,11 @@ static void create_image(int nfiles, char *files[])
     int aligned_end = ((phyaddr + SECTOR_SIZE - 1) / SECTOR_SIZE) * SECTOR_SIZE;
     write_padding(img, &phyaddr, aligned_end);
 
-    write_img_info(nbytes_kernel, tasknum, appinfo_offset, appinfo_size, img);
+    batch_offset = phyaddr;
+    write_padding(img, &phyaddr, phyaddr + batch_size);
+
+    write_img_info(nbytes_kernel, tasknum, appinfo_offset, appinfo_size,
+                   batch_offset, batch_size, img);
 
     fclose(img);
 }
@@ -250,11 +258,18 @@ static void write_padding(FILE *img, int *phyaddr, int new_phyaddr)
 
 static void write_img_info(int nbytes_kernel, short tasknum,
                            uint32_t appinfo_offset, uint32_t appinfo_size,
+                           uint32_t batch_offset, uint32_t batch_size,
                            FILE *img)
 {
     uint16_t kernel_sectors = NBYTES2SEC(nbytes_kernel);
     uint16_t tasks = tasknum >= 0 ? (uint16_t)tasknum : 0;
     const uint16_t signature = 0xaa55;
+
+    fseek(img, BOOT_INFO_BATCH_OFFSET_OFFSET, SEEK_SET);
+    fwrite(&batch_offset, sizeof(uint32_t), 1, img);
+
+    fseek(img, BOOT_INFO_BATCH_SIZE_OFFSET, SEEK_SET);
+    fwrite(&batch_size, sizeof(uint32_t), 1, img);
 
     fseek(img, APP_INFO_OFFSET_LOC, SEEK_SET);
     fwrite(&appinfo_offset, sizeof(uint32_t), 1, img);

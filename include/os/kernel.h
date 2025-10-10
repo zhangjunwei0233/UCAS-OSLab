@@ -23,7 +23,7 @@ static inline long call_jmptab(long which, long arg0, long arg1, long arg2, long
     return func(arg0, arg1, arg2, arg3, arg4);
 }
 
-static inline void bios_putstr(char *str)
+static inline void bios_putstr(const char *str)
 {
     call_jmptab(CONSOLE_PUTSTR, (long)str, 0, 0, 0, 0);
 }

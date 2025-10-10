@@ -251,7 +251,7 @@ Offset from start of boot block:
 
 1. **Prompt user**
    ```
-   Select app> _
+   $ _
    ```
 
 2. **Read input with line editing** at `init/main.c:125`
@@ -374,7 +374,7 @@ main():
         "  - hello"
 
   3. Enter interactive loop:
-     "Select app> "
+     "$ "
 ```
 
 #### Phase 4: Task Loading and Execution
@@ -428,7 +428,7 @@ Print task executes:
   - Eventually returns to main()
 
 main() shows prompt again:
-  "Select app> "
+  "$ "
 ```
 
 ---
