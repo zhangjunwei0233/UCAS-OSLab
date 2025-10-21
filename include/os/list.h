@@ -39,6 +39,10 @@
 
 #include <type.h>
 
+#ifndef offsetof
+#define offsetof(type, member) ((size_t)&(((type *)0)->member))
+#endif
+
 // double-linked list
 typedef struct list_node
 {
@@ -50,6 +54,62 @@ typedef list_node_t list_head;
 // LIST_HEAD is used to define the head of a list.
 #define LIST_HEAD(name) struct list_node name = {&(name), &(name)}
 
-/* TODO: [p2-task1] implement your own list API */
+#ifndef container_of
+#define container_of(ptr, type, member) \
+    ((type *)((char *)(ptr) - offsetof(type, member)))
+#endif
+
+static inline void list_init(list_head *list)
+{
+    list->next = list;
+    list->prev = list;
+}
+
+static inline void __list_add(list_node_t *node, list_node_t *prev,
+                              list_node_t *next)
+{
+    next->prev = node;
+    node->next = next;
+    node->prev = prev;
+    prev->next = node;
+}
+
+static inline void list_add(list_node_t *node, list_head *head)
+{
+    __list_add(node, head, head->next);
+}
+
+static inline void list_add_tail(list_node_t *node, list_head *head)
+{
+    __list_add(node, head->prev, head);
+}
+
+static inline void __list_del(list_node_t *prev, list_node_t *next)
+{
+    next->prev = prev;
+    prev->next = next;
+}
+
+static inline void list_del(list_node_t *node)
+{
+    __list_del(node->prev, node->next);
+    node->next = node;
+    node->prev = node;
+}
+
+static inline int list_empty(const list_head *head)
+{
+    return head->next == head;
+}
+
+static inline list_node_t *list_head_next(const list_head *head)
+{
+    return head->next;
+}
+
+#define list_entry(ptr, type, member) container_of(ptr, type, member)
+
+#define list_first_entry(head, type, member) \
+    list_entry((head)->next, type, member)
 
 #endif

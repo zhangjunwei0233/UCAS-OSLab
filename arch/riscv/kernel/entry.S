@@ -55,10 +55,51 @@ ENTRY(switch_to)
   /* TODO: [p2-task1] save all callee save registers on kernel stack,
    * see the definition of `struct switchto_context` in sched.h*/
 
+  // Save callee-saved registers into previous PCB's context frame
+  sd ra, SWITCH_TO_RA(sp)
+  addi t0, sp, SWITCH_TO_SIZE
+  sd t0, SWITCH_TO_SP(sp)
+  sd s0, SWITCH_TO_S0(sp)
+  sd s1, SWITCH_TO_S1(sp)
+  sd s2, SWITCH_TO_S2(sp)
+  sd s3, SWITCH_TO_S3(sp)
+  sd s4, SWITCH_TO_S4(sp)
+  sd s5, SWITCH_TO_S5(sp)
+  sd s6, SWITCH_TO_S6(sp)
+  sd s7, SWITCH_TO_S7(sp)
+  sd s8, SWITCH_TO_S8(sp)
+  sd s9, SWITCH_TO_S9(sp)
+  sd s10, SWITCH_TO_S10(sp)
+  sd s11, SWITCH_TO_S11(sp)
+
+  // Remember the frame base in previous PCB
+  sd sp, PCB_KERNEL_SP(a0)
+
   /* TODO: [p2-task1] restore all callee save registers from kernel stack,
    * see the definition of `struct switchto_context` in sched.h*/
 
-  addi sp, sp, SWITCH_TO_SIZE
+  // Load next PCB's saved context frame
+  ld t1, PCB_KERNEL_SP(a1)
+  ld ra, SWITCH_TO_RA(t1)
+  ld t0, SWITCH_TO_SP(t1)
+  ld s0, SWITCH_TO_S0(t1)
+  ld s1, SWITCH_TO_S1(t1)
+  ld s2, SWITCH_TO_S2(t1)
+  ld s3, SWITCH_TO_S3(t1)
+  ld s4, SWITCH_TO_S4(t1)
+  ld s5, SWITCH_TO_S5(t1)
+  ld s6, SWITCH_TO_S6(t1)
+  ld s7, SWITCH_TO_S7(t1)
+  ld s8, SWITCH_TO_S8(t1)
+  ld s9, SWITCH_TO_S9(t1)
+  ld s10, SWITCH_TO_S10(t1)
+  ld s11, SWITCH_TO_S11(t1)
+  mv sp, t0
+
+  // Move tp to point to current thread
+  mv tp, a1
+
+  // Jump to ra
   jr ra
 ENDPROC(switch_to)
 

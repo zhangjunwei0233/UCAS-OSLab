@@ -16,26 +16,22 @@ static long invoke_syscall(long sysno, long arg0, long arg1, long arg2,
 
 void sys_yield(void)
 {
-    /* TODO: [p2-task1] call call_jmptab to implement sys_yield */
-    /* TODO: [p2-task3] call invoke_syscall to implement sys_yield */
+    call_jmptab(YIELD, IGNORE, IGNORE, IGNORE, IGNORE, IGNORE);
 }
 
 void sys_move_cursor(int x, int y)
 {
-    /* TODO: [p2-task1] call call_jmptab to implement sys_move_cursor */
-    /* TODO: [p2-task3] call invoke_syscall to implement sys_move_cursor */
+    call_jmptab(MOVE_CURSOR, x, y, IGNORE, IGNORE, IGNORE);
 }
 
 void sys_write(char *buff)
 {
-    /* TODO: [p2-task1] call call_jmptab to implement sys_write */
-    /* TODO: [p2-task3] call invoke_syscall to implement sys_write */
+    call_jmptab(SCREEN_WRITE, (long)buff, IGNORE, IGNORE, IGNORE, IGNORE);
 }
 
 void sys_reflush(void)
 {
-    /* TODO: [p2-task1] call call_jmptab to implement sys_reflush */
-    /* TODO: [p2-task3] call invoke_syscall to implement sys_reflush */
+    call_jmptab(SCREEN_REFLUSH, IGNORE, IGNORE, IGNORE, IGNORE, IGNORE);
 }
 
 int sys_mutex_init(int key)
@@ -55,6 +51,11 @@ void sys_mutex_release(int mutex_idx)
 {
     /* TODO: [p2-task2] call call_jmptab to implement sys_mutex_release */
     /* TODO: [p2-task3] call invoke_syscall to implement sys_mutex_release */
+}
+
+void sys_set_sche_workload(int load)
+{
+    (void)load;
 }
 
 long sys_get_timebase(void)

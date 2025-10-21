@@ -1,5 +1,6 @@
 #include <common.h>
 #include <asm.h>
+#include <asm/regs.h>
 #include <asm/unistd.h>
 #include <os/loader.h>
 #include <os/irq.h>
@@ -43,6 +44,8 @@ static void init_jmptab(void)
     jmptab[SET_TIMER]       = (long (*)())set_timer;
     jmptab[READ_FDT]        = (long (*)())read_fdt;
     jmptab[MOVE_CURSOR]     = (long (*)())screen_move_cursor;
+    jmptab[SCREEN_WRITE]    = (long (*)())screen_write;
+    jmptab[SCREEN_REFLUSH]  = (long (*)())screen_reflush;
     jmptab[PRINT]           = (long (*)())printk;
     jmptab[YIELD]           = (long (*)())do_scheduler;
     jmptab[MUTEX_INIT]      = (long (*)())do_mutex_lock_init;
@@ -111,7 +114,9 @@ static void init_pcb_stack(
       */
     regs_context_t *pt_regs =
         (regs_context_t *)(kernel_stack - sizeof(regs_context_t));
-
+    memset(pt_regs, 0, sizeof(regs_context_t));
+    pt_regs->sepc = entry_point;
+    pt_regs->regs[OFFSET_REG_SP / sizeof(reg_t)] = (reg_t)user_stack;
 
     /* TODO: [p2-task1] set sp to simulate just returning from switch_to
      * NOTE: you should prepare a stack, and push some values to
@@ -120,15 +125,66 @@ static void init_pcb_stack(
     switchto_context_t *pt_switchto =
         (switchto_context_t *)((ptr_t)pt_regs - sizeof(switchto_context_t));
 
+    memset(pt_switchto, 0, sizeof(switchto_context_t));
+    pt_switchto->regs[SWITCH_TO_RA / sizeof(reg_t)] = entry_point;
+    pt_switchto->regs[SWITCH_TO_SP / sizeof(reg_t)] = (reg_t)user_stack;
+
+    pcb->kernel_sp = (reg_t)pt_switchto;
+    pcb->user_sp = user_stack;
 }
 
 static void init_pcb(void)
 {
     /* TODO: [p2-task1] load needed tasks and init their corresponding PCB */
+    process_id = 1; // User Process starts from 1
+    list_init(&ready_queue);
+    list_init(&sleep_queue);
+    // Initialize pid0_pcb
+    list_init(&pid0_pcb.list);
+    pid0_pcb.status = TASK_RUNNING;
+    pid0_pcb.cursor_x = 0;
+    pid0_pcb.cursor_y = 0;
+    pid0_pcb.wakeup_time = 0;
+
+    const char needed_tasks[][16] = {"print1", "print2", "fly"};
+    int needed_tasks_num = 3;
+
+    // Initialize each task's PCB
+    for (int i = 0; i < needed_tasks_num; ++i) {
+        ptr_t entry = load_task_img(needed_tasks[i]);
+        if (entry == 0) {
+            // Skip invalid task entries
+            continue;
+        }
+
+        pcb_t *target = &pcb[i];
+        memset(target, 0, sizeof(pcb_t));
+
+        // Allocate stack memory
+        ptr_t kernel_stack_base = allocKernelPage(1);
+        ptr_t user_stack_base = allocUserPage(1);
+        ptr_t kernel_stack_top = kernel_stack_base + PAGE_SIZE;
+        ptr_t user_stack_top = user_stack_base + PAGE_SIZE;
+
+        // Initialize other parameters
+        list_init(&target->list);
+        target->pid = process_id++;
+        target->status = TASK_READY;
+        target->cursor_x = 0;
+        target->cursor_y = 0;
+        target->wakeup_time = 0;
+
+        // Initialize stack
+        init_pcb_stack(kernel_stack_top, user_stack_top, entry, target);
+
+        // Append to Ready-Queue
+        list_add_tail(&target->list, &ready_queue);
+    }
 
 
     /* TODO: [p2-task1] remember to initialize 'current_running' */
 
+    current_running = &pid0_pcb;
 }
 
 static void init_syscall(void)
@@ -173,52 +229,52 @@ int main(void)
     
 
 
-    char input_buf[INPUT_BUF_LEN];
-
-    while (1) {
-        bios_putstr("Select app> ");
-        int len = 0;
-        while (1) {
-            int ch = bios_getchar();
-            if (ch == -1) {
-                continue;
-            }
-            if (ch == '\r' || ch == '\n') {
-                bios_putstr("\n\r");
-                break;
-            }
-            if ((ch == '\b' || ch == 127)) {
-                if (len > 0) {
-                    len--;
-                    bios_putstr("\b \b");
-                }
-                continue;
-            }
-            if (len < INPUT_BUF_LEN - 1) {
-                input_buf[len++] = (char)ch;
-                bios_putchar(ch);
-            }
-        }
-        input_buf[len] = '\0';
-
-        if (len == 0) {
-            continue;
-        }
-
-        uint64_t entry = load_task_img(input_buf);
-        if (entry == 0) {
-            bios_putstr("Unknown app. Available:\n\r");
-            for (int i = 0; i < task_num; ++i) {
-                bios_putstr("  - ");
-                bios_putstr(tasks[i].name);
-                bios_putstr("\n\r");
-            }
-            continue;
-        }
-
-        void (*handler)() = (void (*)())entry;
-        handler();
-    }
+    // char input_buf[INPUT_BUF_LEN];
+    //
+    // while (1) {
+    //     bios_putstr("Select app> ");
+    //     int len = 0;
+    //     while (1) {
+    //         int ch = bios_getchar();
+    //         if (ch == -1) {
+    //             continue;
+    //         }
+    //         if (ch == '\r' || ch == '\n') {
+    //             bios_putstr("\n\r");
+    //             break;
+    //         }
+    //         if ((ch == '\b' || ch == 127)) {
+    //             if (len > 0) {
+    //                 len--;
+    //                 bios_putstr("\b \b");
+    //             }
+    //             continue;
+    //         }
+    //         if (len < INPUT_BUF_LEN - 1) {
+    //             input_buf[len++] = (char)ch;
+    //             bios_putchar(ch);
+    //         }
+    //     }
+    //     input_buf[len] = '\0';
+    //
+    //     if (len == 0) {
+    //         continue;
+    //     }
+    //
+    //     uint64_t entry = load_task_img(input_buf);
+    //     if (entry == 0) {
+    //         bios_putstr("Unknown app. Available:\n\r");
+    //         for (int i = 0; i < task_num; ++i) {
+    //             bios_putstr("  - ");
+    //             bios_putstr(tasks[i].name);
+    //             bios_putstr("\n\r");
+    //         }
+    //         continue;
+    //     }
+    //
+    //     void (*handler)() = (void (*)())entry;
+    //     handler();
+    // }
 
     // Infinite while loop, where CPU stays in a low-power state (QAQQQQQQQQQQQ)
     while (1)

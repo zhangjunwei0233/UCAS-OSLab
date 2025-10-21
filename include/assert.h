@@ -1,6 +1,12 @@
 #ifndef ASSERT_H
 #define ASSERT_H
 
+#ifdef BUILD_ON_HOST
+
+#include_next <assert.h>
+
+#else
+
 #include <printk.h>
 
 static inline void _panic(const char* file_name,int lineno, const char* func_name)
@@ -16,5 +22,7 @@ static inline void _panic(const char* file_name,int lineno, const char* func_nam
             _panic(__FILE__, __LINE__,__FUNCTION__); \
         }                                            \
     }
+
+#endif
 
 #endif /* ASSERT_H */

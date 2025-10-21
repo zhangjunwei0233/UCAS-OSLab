@@ -29,11 +29,29 @@ void do_scheduler(void)
     /* Do not touch this comment. Reserved for future projects. */
     /************************************************************/
 
-    // TODO: [p2-task1] Modify the current_running pointer.
+    // Enqueque previous process
+    pcb_t *prev = current_running;
 
+    if (prev != &pid0_pcb && prev->status == TASK_RUNNING) {
+        prev->status = TASK_READY;
+        list_add_tail(&prev->list, &ready_queue);
+    }
 
-    // TODO: [p2-task1] switch_to current_running
+    // Dequeque next process, else fallback to pid0_pcb
+    pcb_t *next;
+    if (list_empty(&ready_queue)) {
+        next = &pid0_pcb;
+    } else {
+        list_node_t *node = ready_queue.next;
+        list_del(node);
+        next = list_entry(node, pcb_t, list);
+    }
 
+    // Update current_running
+    next->status = TASK_RUNNING;
+    current_running = next;
+
+    switch_to(prev, next);
 }
 
 void do_sleep(uint32_t sleep_time)
