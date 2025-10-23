@@ -146,8 +146,8 @@ static void init_pcb(void)
     pid0_pcb.cursor_y = 0;
     pid0_pcb.wakeup_time = 0;
 
-    const char needed_tasks[][16] = {"print1", "print2", "fly"};
-    int needed_tasks_num = 3;
+    const char needed_tasks[][16] = {"print1", "print2", "lock1", "lock2", "fly"};
+    int needed_tasks_num = 5;
 
     // Initialize each task's PCB
     for (int i = 0; i < needed_tasks_num; ++i) {

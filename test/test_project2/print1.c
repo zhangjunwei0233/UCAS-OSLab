@@ -17,7 +17,7 @@ int main(void)
 // int main(void)
 // {
 //     int print_location = 0;
-
+//
 //     for (int i = 0;; i++)
 //     {
 //         kernel_move_cursor(0, print_location);
