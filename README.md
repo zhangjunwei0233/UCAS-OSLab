@@ -76,6 +76,16 @@ When a user program decides it has had enough of execution and wants to give way
 Since `do_scheduler()` is registered as handler of YIELD (init/main.c), it eventualy calls `do_scheduler()`, which saves its context to stack, append it to the end
 of the ready_queue, and switch to the next process.
 
+> [!HINT] SP setup in process switch
+>
+> During process switch, a switch_context has to be pushed to kernel stack. When restore, this context is accessed from its PCB's kernel_stack pointer,
+> thus **the pcb pointer should point to the end of the switch_context**.
+> But the switch_context itself stores an sp inside. This sp is recovered during context switch and should point to the position before the switch_context,
+> after restoring, the context's space should be popped and released. So **the stored context's sp should point to before the switch_context**.
+>
+> This is reason why the PCB's kernel stack is initialized with `pt_regs` on stack, while `pt_switchto` in pcb (main.c).
+
+
 ## Task 2: Mutex Lock
 
 Mutex locks are kernel resources.
@@ -115,3 +125,103 @@ function to release the lock.
 What this function does is that it will release the lock and try to unblock its next blocked process in the block_queue.
 
 
+## Task 3: Exception and Syscall
+
+On startup, an exception and irq handler table is registered in (irq.c)
+and `stvec` is setup to point to `exception_handler_entry()` in `setup_exception()` function (trap.S).
+
+When the user programs wants to generate a exception, it passes the arguments by reg and uses `ecall` instruction to make CPU save PC
+to `sepc`, set `scause` to 8 (syscall) and jump to `stvec`, which is `exception_handler_entry()` (tiny_libc/syscall.c:invoke_syscall).
+
+The `excetion_handler_entry()` (entry.S) is like this:
+
+```asm
+ENTRY(exception_handler_entry)
+  /* save context via the provided macro */
+  SAVE_CONTEXT
+
+  /* load ret_from_exception into $ra so that we can return to
+   * ret_from_exception when interrupt_help complete.
+   */
+  la t0, ret_from_exception
+  mv ra, t0
+
+  /* call interrupt_helper
+   * NOTE: don't forget to pass parameters for it.
+   */
+  mv a0, sp
+  csrr a1, CSR_STVAL
+  csrr a2, CSR_SCAUSE
+  la t0, interrupt_helper
+  jr t0
+
+ENDPROC(exception_handler_entry)
+```
+1. Saves context by pushing all the registers (gpr, csr) to stack.
+2. Prepares `ra` so that the `interrupt_helper` returns to `ret_from_exception`.
+3. Jump to `interrupt_helper` and pass sp, stval, scause as param.
+
+Then inside interrupt_helper (irq.c):
+
+```c
+void interrupt_helper(regs_context_t *regs, uint64_t stval, uint64_t scause)
+{
+    // TODO: [p2-task3] & [p2-task4] interrupt handler.
+    // call corresponding handler by the value of `scause`
+    if (scause >> 63) {  // Interrupt
+        irq_table[scause & 0x7fffffff](regs, stval, scause);
+    } else {  // Exception
+        exc_table[scause](regs, stval, scause);
+    }
+}
+```
+1. judge if the trap is an interrupt or and exception using the highest bit of scause, and call corresponding handlers.
+
+The handler recovers the arguments which have been saved to kernel stack as CONTEXT and execute the program:
+
+```c
+void handle_syscall(regs_context_t *regs, uint64_t interrupt, uint64_t cause)
+{
+    /* TODO: [p2-task3] handle syscall exception */
+    /**
+     * HINT: call syscall function like syscall[fn](arg0, arg1, arg2),
+     * and pay attention to the return value and sepc
+     */
+    uint64_t sysno = regs->regs[OFFSET_REG_A7 / sizeof(reg_t)];
+
+    if (sysno >= NUM_SYSCALLS || syscall[sysno] == NULL) {
+        printk("[SYS] Unknown syscall: %lu\n", sysno);
+        regs->regs[OFFSET_REG_A0 / sizeof(reg_t)] = -1;
+        regs->sepc += 4;
+        return;
+    }
+
+    long ret = syscall[sysno](
+        regs->regs[OFFSET_REG_A0 / sizeof(reg_t)],
+        regs->regs[OFFSET_REG_A1 / sizeof(reg_t)],
+        regs->regs[OFFSET_REG_A2 / sizeof(reg_t)],
+        regs->regs[OFFSET_REG_A3 / sizeof(reg_t)],
+        regs->regs[OFFSET_REG_A4 / sizeof(reg_t)]
+    );
+
+    regs->regs[OFFSET_REG_A0 / sizeof(reg_t)] = ret;  // overwrite a0 on stack
+    regs->sepc += 4;  // To avoid infinite loop
+}
+```
+
+Then on return from interrupt helper, it returns to `ret_from_exception()` function (entry.S), which is like this:
+
+```asm
+ENTRY(ret_from_exception)
+  /* restore context via provided macro and return to sepc */
+  /* NOTE: remember to check your sp, does it point to the right address? */
+  RESTORE_CONTEXT
+  sret
+ENDPROC(ret_from_exception)
+```
+
+1. Restores the context by popping all the registers (gpr, csr) from stack.
+2. use `sret` to switch from kernel mode to user mode and jump to `sepc+4`.
+
+Finally the process returns to the next instruction of `ecall` with `a0` storing the
+return value of the syscall, and continues to execute.

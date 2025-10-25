@@ -82,7 +82,7 @@ typedef struct pcb
     int cursor_x;
     int cursor_y;
 
-    /* time(seconds) to wake up sleeping PCB */
+    /* absolute tick count to wake up sleeping PCB */
     uint64_t wakeup_time;
 
 } pcb_t;

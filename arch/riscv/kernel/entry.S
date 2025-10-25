@@ -6,6 +6,58 @@
   /* TODO: [p2-task3] save all general purpose registers here! */
   /* HINT: Pay attention to the function of tp and sp, and save them carefully! */
 
+  /* Kernel stack pointer lives in sscratch when coming from user mode */
+  csrrw sp, CSR_SSCRATCH, sp
+
+  /* Spill general-purpose registers to the trap frame */
+  sd zero, OFFSET_REG_ZERO(sp)
+  sd ra, OFFSET_REG_RA(sp)
+  sd gp, OFFSET_REG_GP(sp)
+  sd tp, OFFSET_REG_TP(sp)
+  sd t0, OFFSET_REG_T0(sp)
+  sd t1, OFFSET_REG_T1(sp)
+  sd t2, OFFSET_REG_T2(sp)
+  sd s0, OFFSET_REG_S0(sp)
+  sd s1, OFFSET_REG_S1(sp)
+  sd a0, OFFSET_REG_A0(sp)
+  sd a1, OFFSET_REG_A1(sp)
+  sd a2, OFFSET_REG_A2(sp)
+  sd a3, OFFSET_REG_A3(sp)
+  sd a4, OFFSET_REG_A4(sp)
+  sd a5, OFFSET_REG_A5(sp)
+  sd a6, OFFSET_REG_A6(sp)
+  sd a7, OFFSET_REG_A7(sp)
+  sd s2, OFFSET_REG_S2(sp)
+  sd s3, OFFSET_REG_S3(sp)
+  sd s4, OFFSET_REG_S4(sp)
+  sd s5, OFFSET_REG_S5(sp)
+  sd s6, OFFSET_REG_S6(sp)
+  sd s7, OFFSET_REG_S7(sp)
+  sd s8, OFFSET_REG_S8(sp)
+  sd s9, OFFSET_REG_S9(sp)
+  sd s10, OFFSET_REG_S10(sp)
+  sd s11, OFFSET_REG_S11(sp)
+  sd t3, OFFSET_REG_T3(sp)
+  sd t4, OFFSET_REG_T4(sp)
+  sd t5, OFFSET_REG_T5(sp)
+  sd t6, OFFSET_REG_T6(sp)
+
+  /* Save privileged CSRs */
+  csrr t0, CSR_SSTATUS
+  sd t0, OFFSET_REG_SSTATUS(sp)
+  csrr t0, CSR_SEPC
+  sd t0, OFFSET_REG_SEPC(sp)
+  csrr t0, CSR_STVAL
+  sd t0, OFFSET_REG_SBADADDR(sp)
+  csrr t0, CSR_SCAUSE
+  sd t0, OFFSET_REG_SCAUSE(sp)
+
+  /* Persist user stack pointer and PCB metadata */
+  csrr t0, CSR_SSCRATCH
+  sd t0, OFFSET_REG_SP(sp)
+  sd sp, PCB_KERNEL_SP(tp)
+  sd t0, PCB_USER_SP(tp)
+
   /*
    * Disable user-mode memory access as it should only be set in the
    * actual user copy routines.
@@ -14,14 +66,61 @@
    * space.
    */
   li t0, SR_SUM | SR_FS
-
-  /* TODO: [p2-task3] save sstatus, sepc, stval and scause on kernel stack */
+  csrc CSR_SSTATUS, t0
 
 .endm
 
 .macro RESTORE_CONTEXT
   /* TODO: Restore all general purpose registers and sepc, sstatus */
   /* HINT: Pay attention to sp again! */
+  mv t6, sp
+
+  /* Pull saved user stack pointer first */
+  ld t0, OFFSET_REG_SP(t6)
+
+  /* Restore supervisor CSRs */
+  ld t1, OFFSET_REG_SSTATUS(t6)
+  csrw CSR_SSTATUS, t1
+  ld t1, OFFSET_REG_SEPC(t6)
+  csrw CSR_SEPC, t1
+
+  /* Restore general-purpose registers except sp/t0/t6 */
+  ld ra, OFFSET_REG_RA(t6)
+  ld gp, OFFSET_REG_GP(t6)
+  ld tp, OFFSET_REG_TP(t6)
+  ld t1, OFFSET_REG_T1(t6)
+  ld t2, OFFSET_REG_T2(t6)
+  ld s0, OFFSET_REG_S0(t6)
+  ld s1, OFFSET_REG_S1(t6)
+  ld a0, OFFSET_REG_A0(t6)
+  ld a1, OFFSET_REG_A1(t6)
+  ld a2, OFFSET_REG_A2(t6)
+  ld a3, OFFSET_REG_A3(t6)
+  ld a4, OFFSET_REG_A4(t6)
+  ld a5, OFFSET_REG_A5(t6)
+  ld a6, OFFSET_REG_A6(t6)
+  ld a7, OFFSET_REG_A7(t6)
+  ld s2, OFFSET_REG_S2(t6)
+  ld s3, OFFSET_REG_S3(t6)
+  ld s4, OFFSET_REG_S4(t6)
+  ld s5, OFFSET_REG_S5(t6)
+  ld s6, OFFSET_REG_S6(t6)
+  ld s7, OFFSET_REG_S7(t6)
+  ld s8, OFFSET_REG_S8(t6)
+  ld s9, OFFSET_REG_S9(t6)
+  ld s10, OFFSET_REG_S10(t6)
+  ld s11, OFFSET_REG_S11(t6)
+  ld t3, OFFSET_REG_T3(t6)
+  ld t4, OFFSET_REG_T4(t6)
+  ld t5, OFFSET_REG_T5(t6)
+
+  /* Prepare sscratch for the next trap and swap back to user stack */
+  csrw CSR_SSCRATCH, t6
+  mv sp, t0
+
+  /* Finally restore temporaries used as scratch */
+  ld t0, OFFSET_REG_T0(t6)
+  ld t6, OFFSET_REG_T6(t6)
 .endm
 
 ENTRY(enable_preempt)
@@ -106,21 +205,31 @@ ENDPROC(switch_to)
 ENTRY(ret_from_exception)
   /* TODO: [p2-task3] restore context via provided macro and return to sepc */
   /* HINT: remember to check your sp, does it point to the right address? */
+  RESTORE_CONTEXT
+  sret
 ENDPROC(ret_from_exception)
 
 ENTRY(exception_handler_entry)
 
   /* TODO: [p2-task3] save context via the provided macro */
+  SAVE_CONTEXT
 
 
   /* TODO: [p2-task3] load ret_from_exception into $ra so that we can return to
    * ret_from_exception when interrupt_help complete.
    */
+  la t0, ret_from_exception
+  mv ra, t0
 
 
   /* TODO: [p2-task3] call interrupt_helper
    * NOTE: don't forget to pass parameters for it.
    */
+  mv a0, sp
+  csrr a1, CSR_STVAL
+  csrr a2, CSR_SCAUSE
+  la t0, interrupt_helper
+  jr t0
 
 
 ENDPROC(exception_handler_entry)

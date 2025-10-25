@@ -16,8 +16,8 @@ ENTRY(_start)
         blt t0, t1, bss_loop
 
     // Push return addr into stack
-    addi sp, sp, -4
-    sw ra, 0(sp)
+    addi sp, sp, -8
+    sd ra, 0(sp)
 
 
     /* TODO: [p1-task3] enter main function */
@@ -27,8 +27,8 @@ ENTRY(_start)
     /* TODO: [p1-task3] finish task and return to the kernel, replace this in p3-task2! */
 
     // Pop return addr and return
-    lw ra, 0(sp)
-    addi sp, sp, 4
+    ld ra, 0(sp)
+    addi sp, sp, 8
     ret
 
     /************************************************************/

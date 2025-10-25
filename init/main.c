@@ -115,19 +115,21 @@ static void init_pcb_stack(
     regs_context_t *pt_regs =
         (regs_context_t *)(kernel_stack - sizeof(regs_context_t));
     memset(pt_regs, 0, sizeof(regs_context_t));
-    pt_regs->sepc = entry_point;
+    pt_regs->sepc = (reg_t)entry_point;
+    pt_regs->sstatus = (reg_t)SR_SPIE;
+    pt_regs->regs[OFFSET_REG_RA / sizeof(reg_t)] = (reg_t)entry_point;
     pt_regs->regs[OFFSET_REG_SP / sizeof(reg_t)] = (reg_t)user_stack;
+    pt_regs->regs[OFFSET_REG_TP / sizeof(reg_t)] = (reg_t)pcb;
 
-    /* TODO: [p2-task1] set sp to simulate just returning from switch_to
-     * NOTE: you should prepare a stack, and push some values to
+    /* NOTE: you should prepare a stack, and push some values to
      * simulate a callee-saved context.
      */
     switchto_context_t *pt_switchto =
         (switchto_context_t *)((ptr_t)pt_regs - sizeof(switchto_context_t));
 
     memset(pt_switchto, 0, sizeof(switchto_context_t));
-    pt_switchto->regs[SWITCH_TO_RA / sizeof(reg_t)] = entry_point;
-    pt_switchto->regs[SWITCH_TO_SP / sizeof(reg_t)] = (reg_t)user_stack;
+    pt_switchto->regs[SWITCH_TO_RA / sizeof(reg_t)] = (reg_t)ret_from_exception;
+    pt_switchto->regs[SWITCH_TO_SP / sizeof(reg_t)] = (reg_t)pt_regs;
 
     pcb->kernel_sp = (reg_t)pt_switchto;
     pcb->user_sp = user_stack;
@@ -146,8 +148,8 @@ static void init_pcb(void)
     pid0_pcb.cursor_y = 0;
     pid0_pcb.wakeup_time = 0;
 
-    const char needed_tasks[][16] = {"print1", "print2", "lock1", "lock2", "fly"};
-    int needed_tasks_num = 5;
+    const char needed_tasks[][16] = {"print1", "print2", "lock1", "lock2", "sleep", "fly"};
+    int needed_tasks_num = 6;
 
     // Initialize each task's PCB
     for (int i = 0; i < needed_tasks_num; ++i) {
@@ -181,15 +183,22 @@ static void init_pcb(void)
         list_add_tail(&target->list, &ready_queue);
     }
 
-
-    /* TODO: [p2-task1] remember to initialize 'current_running' */
-
     current_running = &pid0_pcb;
 }
 
 static void init_syscall(void)
 {
     // TODO: [p2-task3] initialize system call table.
+    syscall[SYSCALL_SLEEP]        = (long (*)())do_sleep;
+    syscall[SYSCALL_YIELD]        = (long (*)())do_scheduler;
+    syscall[SYSCALL_WRITE]        = (long (*)())screen_write;
+    syscall[SYSCALL_CURSOR]       = (long (*)())screen_move_cursor;
+    syscall[SYSCALL_REFLUSH]      = (long (*)())screen_reflush;
+    syscall[SYSCALL_GET_TIMEBASE] = (long (*)())get_time_base;
+    syscall[SYSCALL_GET_TICK]     = (long (*)())get_ticks;
+    syscall[SYSCALL_LOCK_INIT]    = (long (*)())do_mutex_lock_init;
+    syscall[SYSCALL_LOCK_ACQ]     = (long (*)())do_mutex_lock_acquire;
+    syscall[SYSCALL_LOCK_RELEASE] = (long (*)())do_mutex_lock_release;
 }
 /************************************************************/
 
