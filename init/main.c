@@ -141,17 +141,25 @@ static void init_pcb(void)
     process_id = 1; // User Process starts from 1
     list_init(&ready_queue);
     list_init(&sleep_queue);
-    // Initialize pid0_pcb
+
+    // Initialize pid0_pcb (refers to the current main process)
     list_init(&pid0_pcb.list);
+    pid0_pcb.pid = 0;
+    pid0_pcb.kernel_sp = (ptr_t)pid0_stack;
+    pid0_pcb.user_sp = (ptr_t)NULL;  // to be saved on SAVE_CONTEXT
     pid0_pcb.status = TASK_RUNNING;
     pid0_pcb.cursor_x = 0;
     pid0_pcb.cursor_y = 0;
     pid0_pcb.wakeup_time = 0;
 
-    const char needed_tasks[][16] = {"print1", "print2", "lock1", "lock2", "sleep", "fly"};
-    int needed_tasks_num = 6;
+    /* Ensure traps from pid0 have a valid kernel stack pointer in sscratch. */
+    register reg_t scratch = (reg_t)(pid0_stack - sizeof(regs_context_t));
+    asm volatile("csrw sscratch, %0" : : "r"(scratch) : "memory");
 
     // Initialize each task's PCB
+    const char needed_tasks[][16] = {"print1", "print2", "lock1", "lock2", "sleep","timer", "fly"};
+    int needed_tasks_num = 7;
+
     for (int i = 0; i < needed_tasks_num; ++i) {
         ptr_t entry = load_task_img(needed_tasks[i]);
         if (entry == 0) {
@@ -183,6 +191,7 @@ static void init_pcb(void)
         list_add_tail(&target->list, &ready_queue);
     }
 
+    // Set current running
     current_running = &pid0_pcb;
 }
 
@@ -235,65 +244,16 @@ int main(void)
 
     // TODO: [p2-task4] Setup timer interrupt and enable all interrupt globally
     // NOTE: The function of sstatus.sie is different from sie's
-    
+    bios_set_timer(get_ticks() + TIMER_INTERVAL);
+    enable_interrupt();
 
-
-    // char input_buf[INPUT_BUF_LEN];
-    //
-    // while (1) {
-    //     bios_putstr("Select app> ");
-    //     int len = 0;
-    //     while (1) {
-    //         int ch = bios_getchar();
-    //         if (ch == -1) {
-    //             continue;
-    //         }
-    //         if (ch == '\r' || ch == '\n') {
-    //             bios_putstr("\n\r");
-    //             break;
-    //         }
-    //         if ((ch == '\b' || ch == 127)) {
-    //             if (len > 0) {
-    //                 len--;
-    //                 bios_putstr("\b \b");
-    //             }
-    //             continue;
-    //         }
-    //         if (len < INPUT_BUF_LEN - 1) {
-    //             input_buf[len++] = (char)ch;
-    //             bios_putchar(ch);
-    //         }
-    //     }
-    //     input_buf[len] = '\0';
-    //
-    //     if (len == 0) {
-    //         continue;
-    //     }
-    //
-    //     uint64_t entry = load_task_img(input_buf);
-    //     if (entry == 0) {
-    //         bios_putstr("Unknown app. Available:\n\r");
-    //         for (int i = 0; i < task_num; ++i) {
-    //             bios_putstr("  - ");
-    //             bios_putstr(tasks[i].name);
-    //             bios_putstr("\n\r");
-    //         }
-    //         continue;
-    //     }
-    //
-    //     void (*handler)() = (void (*)())entry;
-    //     handler();
-    // }
-
-    // Infinite while loop, where CPU stays in a low-power state (QAQQQQQQQQQQQ)
-    while (1)
-    {
+    while (1) {
         // If you do non-preemptive scheduling, it's used to surrender control
-        do_scheduler();
+        // do_scheduler();
 
         // If you do preemptive scheduling, they're used to enable CSR_SIE and wfi
-        // enable_preempt();
-        // asm volatile("wfi");
+        enable_preempt();
+        asm volatile("wfi");
     }
 
     return 0;

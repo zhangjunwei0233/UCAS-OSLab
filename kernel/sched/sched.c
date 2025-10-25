@@ -5,22 +5,16 @@
 #include <os/mm.h>
 #include <screen.h>
 #include <printk.h>
-#include <assert.h>
 
 pcb_t pcb[NUM_MAX_TASK];
 const ptr_t pid0_stack = INIT_KERNEL_STACK + PAGE_SIZE;
-pcb_t pid0_pcb = {
-    .pid = 0,
-    .kernel_sp = (ptr_t)pid0_stack,
-    .user_sp = (ptr_t)pid0_stack
-};
+pcb_t pid0_pcb;
 
 LIST_HEAD(ready_queue);
 LIST_HEAD(sleep_queue);
 
 /* global process id */
 pid_t process_id = 1;
-
 void do_scheduler(void)
 {
     // TODO: [p2-task3] Check sleep queue to wake up PCBs
@@ -30,22 +24,29 @@ void do_scheduler(void)
     /* Do not touch this comment. Reserved for future projects. */
     /************************************************************/
 
-    // Enqueque previous process
+    // Pick next runnable task, defaulting to pid0 when idle.
     pcb_t *prev = current_running;
-
-    if (prev != &pid0_pcb && prev->status == TASK_RUNNING) {
-        prev->status = TASK_READY;
-        list_add_tail(&prev->list, &ready_queue);
-    }
-
-    // Dequeque next process, else fallback to pid0_pcb
     pcb_t *next;
+
     if (list_empty(&ready_queue)) {
         next = &pid0_pcb;
     } else {
         list_node_t *node = ready_queue.next;
         list_del(node);
         next = list_entry(node, pcb_t, list);
+    }
+
+    // If there's nothing else to run, keep the current task (pid0) active.
+    if (next == prev) {
+        current_running = next;
+        next->status = TASK_RUNNING;
+        return;
+    }
+
+    // Requeue the previous task if it is still runnable.
+    if (prev->status == TASK_RUNNING && prev != &pid0_pcb) {
+        prev->status = TASK_READY;
+        list_add_tail(&prev->list, &ready_queue);
     }
 
     // Update current_running

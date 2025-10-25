@@ -43,7 +43,7 @@ typedef struct pcb
     int cursor_x;
     int cursor_y;
 
-    /* time(seconds) to wake up sleeping PCB */
+    /* absolute tick to wake the sleeping PCB */
     uint64_t wakeup_time;
 
 } pcb_t;
@@ -84,6 +84,20 @@ of the ready_queue, and switch to the next process.
 > after restoring, the context's space should be popped and released. So **the stored context's sp should point to before the switch_context**.
 >
 > This is reason why the PCB's kernel stack is initialized with `pt_regs` on stack, while `pt_switchto` in pcb (main.c).
+
+> [!HINT] pid0 setup
+> pid0 is the default process run when no other process is ready. It should refer to the kernel's main process. In order to manage all processes in
+> an uniformed way, we have to prepare 1 user stack as running stack and 1 kernel stack to store context during exception / process switch.
+>
+> - User stack: just use main process's original stack
+> - kernel stack: use pid0_pcb's kernel stack
+>
+> We'll also need to consider how to initialize the process. For user process, we prepares a carved context with a switch frame and a reg frame.
+> But now, since the process is already running, we don't need to carve and process before hand, and only need to make sure that its context is saved
+> to pid0_pcb's kernel stack, and it is tracked by the pcb itself.
+>
+> 1. To achieve the first step, we need to initialize the `sscratch` reg mannually (init/main.c:init_pcb)
+> 2. The second step is automatically achieved, since after SAVE_CONTEXT (entry.S), the sp is synchronized to its correspond PCB.
 
 
 ## Task 2: Mutex Lock
@@ -221,7 +235,20 @@ ENDPROC(ret_from_exception)
 ```
 
 1. Restores the context by popping all the registers (gpr, csr) from stack.
-2. use `sret` to switch from kernel mode to user mode and jump to `sepc+4`.
+2. use `sret` to switch from kernel mode to user mode and jump to `sepc` (sepc is set to sepc + 4 in syscall handler).
 
 Finally the process returns to the next instruction of `ecall` with `a0` storing the
 return value of the syscall, and continues to execute.
+
+## Task 4: Timer Irq Handler and Preemptive Scheduling
+
+Enable timer interruption. Kernel sets up timer for a certain interval, and after the interval, timer
+sends an interruption handled by `handle_irq_timer()`: it re-arms the timer (`bios_set_timer(get_ticks() + TIMER_INTERVAL)`)
+and calls `do_scheduler()` so the running task can be pre-empted.
+
+- `init/main.c` programs the first timeout and enables both global (`enable_interrupt`) and per-source (`enable_preempt`)
+  interrupt bits before dropping into the idle loop.
+- `setup_exception()` in `trap.S` enables `SIE_STIE`, so supervisor timer IRQs vector into `exception_handler_entry`.
+- `interrupt_helper()` routes scause 5 (S-timer) to `handle_irq_timer`, while other IRQs still go to `handle_other`.
+- Because `do_scheduler()` now defaults to `pid0_pcb` when the ready queue is empty, the system keeps a safe idle thread
+  running between ticks, and `check_sleeping()` unblocks sleepers exactly when their `wakeup_time` is reached.

@@ -124,13 +124,14 @@
 .endm
 
 ENTRY(enable_preempt)
-  not t0, x0
+  li t0, SIE_STIE
   csrs CSR_SIE, t0
   jr ra
 ENDPROC(enable_preempt)
 
 ENTRY(disable_preempt)
-  csrw CSR_SIE, zero
+  li t0, SIE_STIE
+  csrc CSR_SIE, t0
   jr ra
 ENDPROC(disable_preempt)
 
