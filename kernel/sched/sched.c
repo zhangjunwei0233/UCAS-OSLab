@@ -1,3 +1,4 @@
+#include "type.h"
 #include <os/list.h>
 #include <os/lock.h>
 #include <os/sched.h>
@@ -5,6 +6,21 @@
 #include <os/mm.h>
 #include <screen.h>
 #include <printk.h>
+#include <assert.h>
+
+#define SCHED_RUNTIME_MAX        (TIMER_INTERVAL * 4ULL)   /* cap measured runtime per slice */
+#define SCHED_SCALED_DELTA_MAX   (TIMER_INTERVAL * 32ULL)  /* cap penalty after scaling */
+#define SCHED_WORKLOAD_BASE      4                         /* baseline scaling divisor */
+#define SCHED_WORKLOAD_MAX_GAP   64                        /* max workload difference */
+#define SCHED_WORKLOAD_MAX_VALUE 1024                      /* clamp untrusted reports */
+
+/* Lightweight clamp helper (GNU statement-expr) to keep range logic tidy */
+#define CLAMP(val, lo, hi) ({                         \
+        __typeof__(val) __v = (val);                  \
+        __typeof__(lo) __lo = (lo);                   \
+        __typeof__(hi) __hi = (hi);                   \
+        __v < __lo ? __lo : (__v > __hi ? __hi : __v);\
+    })
 
 pcb_t pcb[NUM_MAX_TASK];
 const ptr_t pid0_stack = INIT_KERNEL_STACK + PAGE_SIZE;
@@ -15,19 +31,131 @@ LIST_HEAD(sleep_queue);
 
 /* global process id */
 pid_t process_id = 1;
+
+/* Small helpers ---------------------------------------------------------- */
+
+/* Insert task into ready queue ordered by vruntime */
+static inline void ready_queue_insert(pcb_t *task)
+{
+    list_del(&task->list);
+
+    list_node_t *pos = ready_queue.next;
+    while (pos != &ready_queue) {
+        pcb_t *cur = list_entry(pos, pcb_t, list);
+        if (task->vruntime < cur->vruntime) {
+            __list_add(&task->list, pos->prev, pos);
+            return;
+        }
+        pos = pos->next;
+    }
+
+    list_add_tail(&task->list, &ready_queue);
+}
+
+/* Observe current maximum workload so we know who is lagging behind */
+static inline int scheduler_max_workload(void)
+{
+    assertm(pid0_pcb.workload == -1, "pid0's workload is not -1");
+
+    int max = -1;
+
+    for (int i = 0; i < NUM_MAX_TASK; ++i) {
+        if (pcb[i].pid == 0) {
+            continue;
+        }
+        if (pcb[i].workload < 0 || pcb[i].status == TASK_EXITED) {
+            continue;
+        }
+
+        if (pcb[i].workload > max) {
+            max = pcb[i].workload;
+        }
+    }
+
+    return max;
+}
+
+/* Scale runtime according to reported remaining workload */
+static inline uint64_t scheduler_scale_delta(pcb_t *task, uint64_t delta, int max_workload)
+{
+    if (delta == 0 || task == &pid0_pcb) {
+        return 0;
+    }
+
+    if (task->workload < 0 || max_workload < 0) {
+        return CLAMP(delta, 0ULL, SCHED_RUNTIME_MAX);
+    }
+
+    delta = CLAMP(delta, 0ULL, SCHED_RUNTIME_MAX);
+
+    int gap = CLAMP(max_workload - task->workload, 0, SCHED_WORKLOAD_MAX_GAP);
+
+    uint64_t scaled = delta * (SCHED_WORKLOAD_BASE + (uint64_t)gap);
+    scaled /= SCHED_WORKLOAD_BASE;
+    scaled = CLAMP(scaled, 0ULL, SCHED_SCALED_DELTA_MAX);
+
+    return scaled;
+}
+
+static inline void vruntime_count_start(pcb_t *task)
+{
+    if (task == &pid0_pcb) {
+        return;
+    }
+    assertm(task != NULL, "Invalid task pointer");
+
+    uint64_t now = get_ticks();
+    task->last_sched_time = now;
+}
+
+static inline uint64_t vruntime_count_end(pcb_t *task)
+{
+    if (task == &pid0_pcb) {
+        return 0;
+    }
+    assertm(task != NULL, "Invalid task pointer");
+
+    int max_workload = scheduler_max_workload();
+
+    uint64_t delta = 0;
+    uint64_t now = get_ticks();
+    uint64_t last = task->last_sched_time;
+
+    // Compute real runtime delta
+    assertm(last != 0, "Task has zero last_sched_time");
+    delta = now - last;
+    assertm(delta >= 0, "Task ran for a negative period of time");
+
+    // Convert to vruntime delta
+    uint64_t scaled = scheduler_scale_delta(task, delta, max_workload);
+
+    // Update PCB block
+    task->vruntime += (int64_t)scaled;
+
+    return scaled;
+}
+
+
+/* Core scheduler: account previous task and pick vruntime-minimum next task */
 void do_scheduler(void)
 {
-    // TODO: [p2-task3] Check sleep queue to wake up PCBs
     check_sleeping();
 
     /************************************************************/
     /* Do not touch this comment. Reserved for future projects. */
     /************************************************************/
 
-    // Pick next runnable task, defaulting to pid0 when idle.
     pcb_t *prev = current_running;
-    pcb_t *next;
 
+    // Account the previous task
+    vruntime_count_end(prev);
+    if (prev != &pid0_pcb && prev->status == TASK_RUNNING) {
+        prev->status = TASK_READY;
+        ready_queue_insert(prev);
+    }
+
+    // Prepare next task
+    pcb_t *next;
     if (list_empty(&ready_queue)) {
         next = &pid0_pcb;
     } else {
@@ -36,20 +164,7 @@ void do_scheduler(void)
         next = list_entry(node, pcb_t, list);
     }
 
-    // If there's nothing else to run, keep the current task (pid0) active.
-    if (next == prev) {
-        current_running = next;
-        next->status = TASK_RUNNING;
-        return;
-    }
-
-    // Requeue the previous task if it is still runnable.
-    if (prev->status == TASK_RUNNING && prev != &pid0_pcb) {
-        prev->status = TASK_READY;
-        list_add_tail(&prev->list, &ready_queue);
-    }
-
-    // Update current_running
+    vruntime_count_start(next);
     next->status = TASK_RUNNING;
     current_running = next;
 
@@ -58,11 +173,6 @@ void do_scheduler(void)
 
 void do_sleep(uint32_t sleep_time)
 {
-    // TODO: [p2-task3] sleep(seconds)
-    // NOTE: you can assume: 1 second = 1 `timebase` ticks
-    // 1. block the current_running
-    // 2. set the wake up time for the blocked task
-    // 3. reschedule because the current_running is blocked.
     uint64_t now = get_ticks();
     uint64_t interval = (uint64_t)sleep_time * get_time_base();
 
@@ -74,11 +184,10 @@ void do_block(list_node_t *pcb_node, list_head *queue)
 {
     pcb_t *pcb = list_entry(pcb_node, pcb_t, list);
     pcb->status = TASK_BLOCKED;
-    /* detach from whatever queue it currently links to */
+
     list_del(pcb_node);
-    /* queue the task on the specified wait queue */
     list_add_tail(pcb_node, queue);
-    /* pick a new runnable task */
+
     do_scheduler();
 }
 
@@ -86,7 +195,22 @@ void do_unblock(list_node_t *pcb_node)
 {
     list_del(pcb_node);
     pcb_t *pcb = list_entry(pcb_node, pcb_t, list);
+
     pcb->status = TASK_READY;
-    /* place the task back on the ready queue for scheduling */
-    list_add_tail(pcb_node, &ready_queue);
+    pcb->wakeup_time = 0;
+
+    ready_queue_insert(pcb);
+}
+
+/* Remember user-reported remaining work; scheduler uses it to rebalance time */
+long do_set_sche_workload(long workload)
+{
+    if (current_running == &pid0_pcb) {
+        return 0;
+    }
+
+    workload = CLAMP(workload, 0, SCHED_WORKLOAD_MAX_VALUE);
+
+    current_running->workload = (int)workload;
+    return 0;
 }

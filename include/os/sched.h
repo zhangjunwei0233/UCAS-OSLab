@@ -85,6 +85,10 @@ typedef struct pcb
     /* absolute tick count to wake up sleeping PCB */
     uint64_t wakeup_time;
 
+    /* scheduling metadata */
+    int64_t vruntime;
+    uint64_t last_sched_time;
+    int workload;
 } pcb_t;
 
 /* ready queue to run */
@@ -107,6 +111,8 @@ void do_sleep(uint32_t);
 
 void do_block(list_node_t *, list_head *queue);
 void do_unblock(list_node_t *);
+
+long do_set_sche_workload(long workload); /* syscall hook for fly* progress reports */
 
 /************************************************************/
 /* Do not touch this comment. Reserved for future projects. */

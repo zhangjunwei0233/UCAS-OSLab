@@ -252,3 +252,18 @@ and calls `do_scheduler()` so the running task can be pre-empted.
 - `interrupt_helper()` routes scause 5 (S-timer) to `handle_irq_timer`, while other IRQs still go to `handle_other`.
 - Because `do_scheduler()` now defaults to `pid0_pcb` when the ready queue is empty, the system keeps a safe idle thread
   running between ticks, and `check_sleeping()` unblocks sleepers exactly when their `wakeup_time` is reached.
+
+## Task 5: Workload-Aware Scheduler
+
+Task 5 replaces the FIFO ready queue with a vruntime-ordered CFS (Complete Fair Scheduler) variant policy that reacts to
+live progress reports from the `fly*` programs.
+
+- Every PCB now tracks `vruntime`, `last_sched_time`, `workload`. `sys_set_sche_workload()`
+  lets user space publish its remaining distance; values are capped to guard against bogus reports.
+- After each preemption, `do_scheduler()` records the time slice, scales it according to how far the task still
+  is from the finish line, and inserts the task back into the ready queue sorted by vruntime. Slower/behind tasks (large
+  workload gap) accumulate vruntime more slowly, so they win the race to the front.
+- `do_scheduler()` always picks the vruntime minimum (or `pid0_pcb` when empty).
+
+Together these rules keep the five planes roughly aligned: faster jobs report small workloads and accumulate vruntime
+quickly, while slower planes get longer time slices until they reach the shared checkpoint.

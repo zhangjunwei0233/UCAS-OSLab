@@ -151,14 +151,17 @@ static void init_pcb(void)
     pid0_pcb.cursor_x = 0;
     pid0_pcb.cursor_y = 0;
     pid0_pcb.wakeup_time = 0;
+    pid0_pcb.vruntime = 0;
+    pid0_pcb.last_sched_time = 0;
+    pid0_pcb.workload = -1;      /* pid0 never participates in fairness logic */
 
     /* Ensure traps from pid0 have a valid kernel stack pointer in sscratch. */
     register reg_t scratch = (reg_t)(pid0_stack - sizeof(regs_context_t));
     asm volatile("csrw sscratch, %0" : : "r"(scratch) : "memory");
 
     // Initialize each task's PCB
-    const char needed_tasks[][16] = {"print1", "print2", "lock1", "lock2", "sleep","timer", "fly"};
-    int needed_tasks_num = 7;
+    const char needed_tasks[][16] = {"fly1", "fly2", "fly3", "fly4", "fly5"};
+    int needed_tasks_num = 5;
 
     for (int i = 0; i < needed_tasks_num; ++i) {
         ptr_t entry = load_task_img(needed_tasks[i]);
@@ -183,6 +186,9 @@ static void init_pcb(void)
         target->cursor_x = 0;
         target->cursor_y = 0;
         target->wakeup_time = 0;
+        target->vruntime = 0;
+        target->last_sched_time = 0;
+        target->workload = -1; /* workload is filled in by sys_set_sche_workload */
 
         // Initialize stack
         init_pcb_stack(kernel_stack_top, user_stack_top, entry, target);
@@ -208,6 +214,7 @@ static void init_syscall(void)
     syscall[SYSCALL_LOCK_INIT]    = (long (*)())do_mutex_lock_init;
     syscall[SYSCALL_LOCK_ACQ]     = (long (*)())do_mutex_lock_acquire;
     syscall[SYSCALL_LOCK_RELEASE] = (long (*)())do_mutex_lock_release;
+    syscall[SYSCALL_SET_WORKLOAD] = (long (*)())do_set_sche_workload;
 }
 /************************************************************/
 

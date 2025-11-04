@@ -68,7 +68,7 @@ void sys_mutex_release(int mutex_idx)
 
 void sys_set_sche_workload(int load)
 {
-    (void)load;
+    invoke_syscall(SYSCALL_SET_WORKLOAD, load, IGNORE, IGNORE, IGNORE, IGNORE);
 }
 
 long sys_get_timebase(void)

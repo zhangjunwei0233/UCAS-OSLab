@@ -34,6 +34,7 @@ int main(void)
 	sys_move_cursor(CHECK_POINT + 8, j + 2);
 	printf("%c", '|');
 
+        int has_reached_checkpoint = 0;
         for (int i = (60 - LENGTH) * CYCLE_PER_MOVE; i < 60 * CYCLE_PER_MOVE; i++)
         {
             /* move */
@@ -48,9 +49,11 @@ int main(void)
                 sys_move_cursor(i/CYCLE_PER_MOVE, j + 2);
                 printf("%s", plane3);
                 // sys_yield();
-                // for (int j=0;j<200000;j++); // wait
+                for (volatile int j=0;j<200000;j++); // wait
                 if (remain_length) remain_length--;
-                sys_set_sche_workload(remain_length);
+
+                if (remain_length <= LENGTH - CHECK_POINT) has_reached_checkpoint = 1;
+                sys_set_sche_workload(has_reached_checkpoint ? remain_length : remain_length + CHECK_POINT - LENGTH);
             }
         }
         // sys_yield();

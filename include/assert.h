@@ -25,4 +25,12 @@ static inline void _panic(const char* file_name,int lineno, const char* func_nam
 
 #endif
 
+#define assertm(cond, msg)                           \
+    do {                                             \
+        if (!(cond)) {                               \
+            printk("%s: ", (msg));                    \
+            _panic(__FILE__, __LINE__,__FUNCTION__); \
+        }                                            \
+    } while (0)
+
 #endif /* ASSERT_H */
