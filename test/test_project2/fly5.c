@@ -52,8 +52,8 @@ int main(void)
                 for (volatile int j=0;j<200000;j++); // wait
                 if (remain_length) remain_length--;
 
-                if (remain_length <= LENGTH - CHECK_POINT) has_reached_checkpoint = 1;
                 sys_set_sche_workload(has_reached_checkpoint ? remain_length : remain_length + CHECK_POINT - LENGTH);
+                if (remain_length <= LENGTH - CHECK_POINT) has_reached_checkpoint = 1;
             }
         }
         // sys_yield();

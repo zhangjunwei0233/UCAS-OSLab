@@ -156,13 +156,64 @@ void do_scheduler(void)
 
     // Prepare next task
     pcb_t *next;
-    if (list_empty(&ready_queue)) {
-        next = &pid0_pcb;
-    } else {
-        list_node_t *node = ready_queue.next;
-        list_del(node);
-        next = list_entry(node, pcb_t, list);
+    // if (list_empty(&ready_queue)) {
+    //     next = &pid0_pcb;
+    // } else {
+    //     list_node_t *node = ready_queue.next;
+    //     list_del(node);
+    //     next = list_entry(node, pcb_t, list);
+    // }
+
+    // ============= Task specific logic for Task 5 ================
+
+    // Check if all process's workload is zero
+    int is_workload_all_zero = 1;
+    list_node_t *cur = ready_queue.next;
+    while (cur != &ready_queue) {
+        pcb_t *cur_pcb = list_entry(cur, pcb_t, list);
+        if (cur_pcb->workload != 0) {
+            is_workload_all_zero = 0;
+        }
+        cur = cur->next;
     }
+
+    // If all process's workload is zero, reset it to -1
+    if (is_workload_all_zero) {
+        list_node_t *cur = ready_queue.next;
+        while (cur != &ready_queue) {
+            pcb_t *cur_pcb = list_entry(cur, pcb_t, list);
+            cur_pcb->workload = -1;
+
+            cur = cur->next;
+        }
+    }
+
+    if (is_workload_all_zero) {  // If all workload is zero, continue as usual
+        if (list_empty(&ready_queue)) {
+            next = &pid0_pcb;
+        } else {
+            list_node_t *node = ready_queue.next;
+            list_del(node);
+            next = list_entry(node, pcb_t, list);
+        }
+    } else { // Else select the next non-zero task
+        if (list_empty(&ready_queue)) {
+            next = &pid0_pcb;
+        } else {
+            list_node_t *cur = ready_queue.next;
+            while (cur != &ready_queue) {
+                pcb_t *cur_pcb = list_entry(cur, pcb_t, list);
+                if (cur_pcb->workload != 0) {
+                    break;
+                }
+                cur = cur->next;
+            }
+            list_del(cur);
+            next = list_entry(cur, pcb_t, list);
+        }
+    }
+
+    // =============================================================
 
     vruntime_count_start(next);
     next->status = TASK_RUNNING;
@@ -212,5 +263,6 @@ long do_set_sche_workload(long workload)
     workload = CLAMP(workload, 0, SCHED_WORKLOAD_MAX_VALUE);
 
     current_running->workload = (int)workload;
+    do_scheduler();
     return 0;
 }

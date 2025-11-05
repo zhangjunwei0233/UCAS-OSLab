@@ -160,8 +160,8 @@ static void init_pcb(void)
     asm volatile("csrw sscratch, %0" : : "r"(scratch) : "memory");
 
     // Initialize each task's PCB
-    const char needed_tasks[][16] = {"fly1", "fly2", "fly3", "fly4", "fly5"};
-    int needed_tasks_num = 5;
+    const char needed_tasks[][16] = {"fly", "print1", "print2", "lock1", "lock2", "sleep", "timer"};
+    int needed_tasks_num = 7;
 
     for (int i = 0; i < needed_tasks_num; ++i) {
         ptr_t entry = load_task_img(needed_tasks[i]);
