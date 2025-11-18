@@ -21,3 +21,10 @@ shell receives user cmds and parse it into `name`, `argc` and `argv` can calls t
 - [x] Completed shell user program in `test/shell.c`
 - [x] Keep track of process resource usage (stack mem & mutex lock) and auto release on kill.
 
+## barrier, condition variable and mailbox
+
+
+### Task finished:
+
+- [x] Added barrier implementation in `lock.h` and `lock.c`
+- [x] Added condition variable implementation in `lock.h` and `lock.c`

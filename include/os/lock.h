@@ -66,7 +66,11 @@ void do_mutex_release_owner(pid_t owner);
 /************************************************************/
 typedef struct barrier
 {
-    // TODO [P3-TASK2 barrier]
+    spin_lock_t lock;
+    list_head wait_queue;
+    int key;
+    int goal;
+    int arrived;
 } barrier_t;
 
 #define BARRIER_NUM 16
@@ -78,7 +82,9 @@ void do_barrier_destroy(int bar_idx);
 
 typedef struct condition
 {
-    // TODO [P3-TASK2 condition]
+    spin_lock_t lock;
+    list_head wait_queue;
+    int key;
 } condition_t;
 
 #define CONDITION_NUM 16

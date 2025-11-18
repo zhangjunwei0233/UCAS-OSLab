@@ -187,6 +187,14 @@ static void init_syscall(void)
     syscall[SYSCALL_LOCK_INIT]    = (long (*)())do_mutex_lock_init;
     syscall[SYSCALL_LOCK_ACQ]     = (long (*)())do_mutex_lock_acquire;
     syscall[SYSCALL_LOCK_RELEASE] = (long (*)())do_mutex_lock_release;
+    syscall[SYSCALL_BARR_INIT]    = (long (*)())do_barrier_init;
+    syscall[SYSCALL_BARR_WAIT]    = (long (*)())do_barrier_wait;
+    syscall[SYSCALL_BARR_DESTROY] = (long (*)())do_barrier_destroy;
+    syscall[SYSCALL_COND_INIT]    = (long (*)())do_condition_init;
+    syscall[SYSCALL_COND_WAIT]    = (long (*)())do_condition_wait;
+    syscall[SYSCALL_COND_SIGNAL]  = (long (*)())do_condition_signal;
+    syscall[SYSCALL_COND_BROADCAST] = (long (*)())do_condition_broadcast;
+    syscall[SYSCALL_COND_DESTROY] = (long (*)())do_condition_destroy;
 }
 /************************************************************/
 
@@ -207,6 +215,8 @@ int main(void)
 
     // Init lock mechanism o(´^｀)o
     init_locks();
+    init_barriers();
+    init_conditions();
     printk("> [INIT] Lock mechanism initialization succeeded.\n");
 
     // Init interrupt (^_^)
