@@ -24,8 +24,6 @@
 int version = 2; // version must between 0 and 9
 char buf[VERSION_BUF];
 
-extern void ret_from_exception();
-
 // Task info array
 task_info_t tasks[TASK_MAXNUM];
 short task_num = 0;
@@ -103,38 +101,6 @@ static void init_task_info(void)
 }
 
 /************************************************************/
-static void init_pcb_stack(
-    ptr_t kernel_stack, ptr_t user_stack, ptr_t entry_point,
-    pcb_t *pcb)
-{
-     /* TODO: [p2-task3] initialization of registers on kernel stack
-      * HINT: sp, ra, sepc, sstatus
-      * NOTE: To run the task in user mode, you should set corresponding bits
-      *     of sstatus(SPP, SPIE, etc.).
-      */
-    regs_context_t *pt_regs =
-        (regs_context_t *)(kernel_stack - sizeof(regs_context_t));
-    memset(pt_regs, 0, sizeof(regs_context_t));
-    pt_regs->sepc = (reg_t)entry_point;
-    pt_regs->sstatus = (reg_t)SR_SPIE;
-    pt_regs->regs[OFFSET_REG_RA / sizeof(reg_t)] = (reg_t)entry_point;
-    pt_regs->regs[OFFSET_REG_SP / sizeof(reg_t)] = (reg_t)user_stack;
-    pt_regs->regs[OFFSET_REG_TP / sizeof(reg_t)] = (reg_t)pcb;
-
-    /* NOTE: you should prepare a stack, and push some values to
-     * simulate a callee-saved context.
-     */
-    switchto_context_t *pt_switchto =
-        (switchto_context_t *)((ptr_t)pt_regs - sizeof(switchto_context_t));
-
-    memset(pt_switchto, 0, sizeof(switchto_context_t));
-    pt_switchto->regs[SWITCH_TO_RA / sizeof(reg_t)] = (reg_t)ret_from_exception;
-    pt_switchto->regs[SWITCH_TO_SP / sizeof(reg_t)] = (reg_t)pt_regs;
-
-    pcb->kernel_sp = (reg_t)pt_switchto;
-    pcb->user_sp = user_stack;
-}
-
 static void init_pcb(void)
 {
     /* TODO: [p2-task1] load needed tasks and init their corresponding PCB */
@@ -144,6 +110,7 @@ static void init_pcb(void)
 
     // Initialize pid0_pcb (refers to the current main process)
     list_init(&pid0_pcb.list);
+    list_init(&pid0_pcb.wait_list);
     pid0_pcb.pid = 0;
     pid0_pcb.kernel_sp = (ptr_t)pid0_stack;
     pid0_pcb.user_sp = (ptr_t)NULL;  // to be saved on SAVE_CONTEXT
@@ -157,8 +124,8 @@ static void init_pcb(void)
     asm volatile("csrw sscratch, %0" : : "r"(scratch) : "memory");
 
     // Initialize each task's PCB
-    const char needed_tasks[][16] = {"print1", "print2", "lock1", "lock2", "sleep","timer", "fly"};
-    int needed_tasks_num = 7;
+    const char needed_tasks[][16] = {"shell"};
+    int needed_tasks_num = 1;
 
     for (int i = 0; i < needed_tasks_num; ++i) {
         ptr_t entry = load_task_img(needed_tasks[i]);
@@ -175,9 +142,12 @@ static void init_pcb(void)
         ptr_t user_stack_base = allocUserPage(1);
         ptr_t kernel_stack_top = kernel_stack_base + PAGE_SIZE;
         ptr_t user_stack_top = user_stack_base + PAGE_SIZE;
+        target->kernel_stack_base = kernel_stack_base;
+        target->user_stack_base = user_stack_base;
 
         // Initialize other parameters
         list_init(&target->list);
+        list_init(&target->wait_list);
         target->pid = process_id++;
         target->status = TASK_READY;
         target->cursor_x = 0;
@@ -185,7 +155,8 @@ static void init_pcb(void)
         target->wakeup_time = 0;
 
         // Initialize stack
-        init_pcb_stack(kernel_stack_top, user_stack_top, entry, target);
+        init_pcb_stack(kernel_stack_top, user_stack_top, entry, target,
+                       0, 0, 0, 0);
 
         // Append to Ready-Queue
         list_add_tail(&target->list, &ready_queue);
@@ -198,11 +169,19 @@ static void init_pcb(void)
 static void init_syscall(void)
 {
     // TODO: [p2-task3] initialize system call table.
+    syscall[SYSCALL_EXEC]         = (long (*)())do_exec;
+    syscall[SYSCALL_EXIT]         = (long (*)())do_exit;
     syscall[SYSCALL_SLEEP]        = (long (*)())do_sleep;
+    syscall[SYSCALL_KILL]         = (long (*)())do_kill;
+    syscall[SYSCALL_WAITPID]      = (long (*)())do_waitpid;
+    syscall[SYSCALL_PS]           = (long (*)())do_process_show;
+    syscall[SYSCALL_GETPID]       = (long (*)())do_getpid;
     syscall[SYSCALL_YIELD]        = (long (*)())do_scheduler;
     syscall[SYSCALL_WRITE]        = (long (*)())screen_write;
+    syscall[SYSCALL_READCH]       = (long (*)())bios_getchar;
     syscall[SYSCALL_CURSOR]       = (long (*)())screen_move_cursor;
     syscall[SYSCALL_REFLUSH]      = (long (*)())screen_reflush;
+    syscall[SYSCALL_CLEAR]        = (long (*)())screen_clear;
     syscall[SYSCALL_GET_TIMEBASE] = (long (*)())get_time_base;
     syscall[SYSCALL_GET_TICK]     = (long (*)())get_ticks;
     syscall[SYSCALL_LOCK_INIT]    = (long (*)())do_mutex_lock_init;

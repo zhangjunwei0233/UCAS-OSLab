@@ -41,5 +41,7 @@
 
 extern ptr_t allocKernelPage(int numPage);
 extern ptr_t allocUserPage(int numPage);
+void freeKernelPage(ptr_t base, int numPage);
+void freeUserPage(ptr_t base, int numPage);
 
 #endif /* MM_H */

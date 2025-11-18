@@ -9,31 +9,22 @@ ENTRY(_start)
     la t0, __bss_start
     la t1, __BSS_END__
 
-    li a0, 0
+    li t2, 0
     bss_loop:
-        sd a0, (t0)
+        sd t2, (t0)
         addi t0, t0, 8
         blt t0, t1, bss_loop
-
-    // Push return addr into stack
-    addi sp, sp, -8
-    sd ra, 0(sp)
 
 
     /* TODO: [p1-task3] enter main function */
     call main
 
 
-    /* TODO: [p1-task3] finish task and return to the kernel, replace this in p3-task2! */
-
-    // Pop return addr and return
-    ld ra, 0(sp)
-    addi sp, sp, 8
-    ret
-
     /************************************************************/
     /* TODO: [P3] call sys_exit */
     /************************************************************/
+    call sys_exit
+
 // while(1) loop, unreachable here
 loop:
     wfi
