@@ -29,6 +29,7 @@
 #define INCLUDE_LOCK_H_
 
 #include <os/list.h>
+#include <type.h>
 
 #define LOCK_NUM 16
 
@@ -47,6 +48,7 @@ typedef struct mutex_lock
     spin_lock_t lock;
     list_head block_queue;
     int key;
+    pid_t owner;
 } mutex_lock_t;
 
 void init_locks(void);
@@ -59,6 +61,7 @@ void spin_lock_release(spin_lock_t *lock);
 int do_mutex_lock_init(int key);
 void do_mutex_lock_acquire(int mlock_idx);
 void do_mutex_lock_release(int mlock_idx);
+void do_mutex_release_owner(pid_t owner);
 
 /************************************************************/
 typedef struct barrier

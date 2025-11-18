@@ -199,6 +199,7 @@ void do_exit(void)
     }
 
     current_running->status = TASK_EXITED;
+    do_mutex_release_owner(current_running->pid);
     __release_task_stack(current_running);
     __release_waiters(current_running);
     do_scheduler();
@@ -223,6 +224,7 @@ int do_kill(pid_t pid)
     }
 
     target->status = TASK_EXITED;
+    do_mutex_release_owner(target->pid);
     __release_task_stack(target);
     __release_waiters(target);
     return 0;

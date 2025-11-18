@@ -12,6 +12,7 @@ void init_locks(void)
         list_init(&mlocks[i].block_queue);
         /* key==-1 marks an unused slot */
         mlocks[i].key = -1;
+        mlocks[i].owner = -1;
     }
 }
 
@@ -71,6 +72,20 @@ void do_mutex_lock_acquire(int mlock_idx)
         /* block current task when the lock is held */
         do_block(&current_running->list, &mlock->block_queue);
     }
+
+    mlock->owner = current_running->pid;
+}
+
+static void __mutex_unlock(mutex_lock_t *mlock)
+{
+    mlock->owner = -1;
+    spin_lock_release(&mlock->lock);
+
+    if (!list_empty(&mlock->block_queue)) {
+        /* wake the first waiter so it can compete for the lock */
+        list_node_t *node = mlock->block_queue.next;
+        do_unblock(node);
+    }
 }
 
 void do_mutex_lock_release(int mlock_idx)
@@ -81,11 +96,23 @@ void do_mutex_lock_release(int mlock_idx)
 
     mutex_lock_t *mlock = &mlocks[mlock_idx];
 
-    spin_lock_release(&mlock->lock);
+    if (mlock->owner != current_running->pid) {
+        return;
+    }
 
-    if (!list_empty(&mlock->block_queue)) {
-        /* wake the first waiter so it can compete for the lock */
-        list_node_t *node = mlock->block_queue.next;
-        do_unblock(node);
+    __mutex_unlock(mlock);
+}
+
+void do_mutex_release_owner(pid_t owner)
+{
+    if (owner <= 0) {
+        return;
+    }
+
+    for (int i = 0; i < LOCK_NUM; ++i) {
+        mutex_lock_t *mlock = &mlocks[i];
+        if (mlock->owner == owner) {
+            __mutex_unlock(mlock);
+        }
     }
 }

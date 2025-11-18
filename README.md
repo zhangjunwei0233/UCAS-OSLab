@@ -18,6 +18,6 @@ shell receives user cmds and parse it into `name`, `argc` and `argv` can calls t
     - Regitstered new syscalls in `tiny_libc/syscall.c` and `init/main.c`
     - Changed `crt0.S` for user program to not return to RA, instead calls sys_exit() on exit.
     - changed `init/main.c` to only init and load shell process
-    - Polished stack mem alloc logic to make mem recycle and reuse possible.
 - [x] Completed shell user program in `test/shell.c`
+- [x] Keep track of process resource usage (stack mem & mutex lock) and auto release on kill.
 
