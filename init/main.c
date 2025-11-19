@@ -195,6 +195,14 @@ static void init_syscall(void)
     syscall[SYSCALL_COND_SIGNAL]  = (long (*)())do_condition_signal;
     syscall[SYSCALL_COND_BROADCAST] = (long (*)())do_condition_broadcast;
     syscall[SYSCALL_COND_DESTROY] = (long (*)())do_condition_destroy;
+    syscall[SYSCALL_SEMA_INIT]    = (long (*)())do_semaphore_init;
+    syscall[SYSCALL_SEMA_UP]      = (long (*)())do_semaphore_up;
+    syscall[SYSCALL_SEMA_DOWN]    = (long (*)())do_semaphore_down;
+    syscall[SYSCALL_SEMA_DESTROY] = (long (*)())do_semaphore_destroy;
+    syscall[SYSCALL_MBOX_OPEN]    = (long (*)())do_mbox_open;
+    syscall[SYSCALL_MBOX_CLOSE]   = (long (*)())do_mbox_close;
+    syscall[SYSCALL_MBOX_SEND]    = (long (*)())do_mbox_send;
+    syscall[SYSCALL_MBOX_RECV]    = (long (*)())do_mbox_recv;
 }
 /************************************************************/
 
@@ -217,6 +225,8 @@ int main(void)
     init_locks();
     init_barriers();
     init_conditions();
+    init_semaphores();
+    init_mbox();
     printk("> [INIT] Lock mechanism initialization succeeded.\n");
 
     // Init interrupt (^_^)

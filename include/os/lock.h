@@ -98,7 +98,10 @@ void do_condition_destroy(int cond_idx);
 
 typedef struct semaphore
 {
-    // TODO [P3-TASK2 semaphore]
+    spin_lock_t lock;
+    list_head wait_queue;
+    int key;
+    int count;
 } semaphore_t;
 
 #define SEMAPHORE_NUM 16
@@ -113,7 +116,18 @@ void do_semaphore_destroy(int sema_idx);
 
 typedef struct mailbox
 {
-    // TODO [P3-TASK2 mailbox]
+    char name[MAX_MBOX_LENGTH];
+    spin_lock_t lock;
+    list_head send_queue;
+    list_head recv_queue;
+
+    int ref_count;          // Number of processes referring to it
+    int valid;              // If the mbox has reference
+
+    int head;
+    int tail;
+    int data_count;
+    uint8_t buffer[MAX_MBOX_LENGTH];
 } mailbox_t;
 
 #define MBOX_NUM 16

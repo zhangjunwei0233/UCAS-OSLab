@@ -1,3 +1,4 @@
+#include <stddef.h>
 #include <syscall.h>
 #include <stdint.h>
 #include <kernel.h>
@@ -190,41 +191,52 @@ void sys_condition_destroy(int cond_idx)
 
 int sys_semaphore_init(int key, int init)
 {
-    /* TODO: [p3-task2] call invoke_syscall to implement sys_semaphore_init */
+    return invoke_syscall(SYSCALL_SEMA_INIT, key, init,
+                          IGNORE, IGNORE, IGNORE);
 }
 
 void sys_semaphore_up(int sema_idx)
 {
-    /* TODO: [p3-task2] call invoke_syscall to implement sys_semaphore_up */
+    invoke_syscall(SYSCALL_SEMA_UP, sema_idx, IGNORE,
+                   IGNORE, IGNORE, IGNORE);
 }
 
 void sys_semaphore_down(int sema_idx)
 {
-    /* TODO: [p3-task2] call invoke_syscall to implement sys_semaphore_down */
+    invoke_syscall(SYSCALL_SEMA_DOWN, sema_idx, IGNORE,
+                   IGNORE, IGNORE, IGNORE);
 }
 
 void sys_semaphore_destroy(int sema_idx)
 {
-    /* TODO: [p3-task2] call invoke_syscall to implement sys_semaphore_destroy */
+    invoke_syscall(SYSCALL_SEMA_DESTROY, sema_idx, IGNORE,
+                   IGNORE, IGNORE, IGNORE);
 }
 
 int sys_mbox_open(char * name)
 {
-    /* TODO: [p3-task2] call invoke_syscall to implement sys_mbox_open */
+    if (name == NULL) {
+        return -1;
+    }
+    return invoke_syscall(SYSCALL_MBOX_OPEN, (long)name, IGNORE,
+                          IGNORE, IGNORE, IGNORE);
 }
 
 void sys_mbox_close(int mbox_id)
 {
-    /* TODO: [p3-task2] call invoke_syscall to implement sys_mbox_close */
+    invoke_syscall(SYSCALL_MBOX_CLOSE, mbox_id, IGNORE,
+                   IGNORE, IGNORE, IGNORE);
 }
 
 int sys_mbox_send(int mbox_idx, void *msg, int msg_length)
 {
-    /* TODO: [p3-task2] call invoke_syscall to implement sys_mbox_send */
+    return invoke_syscall(SYSCALL_MBOX_SEND, mbox_idx,
+                          (long)msg, msg_length, IGNORE, IGNORE);
 }
 
 int sys_mbox_recv(int mbox_idx, void *msg, int msg_length)
 {
-    /* TODO: [p3-task2] call invoke_syscall to implement sys_mbox_recv */
+    return invoke_syscall(SYSCALL_MBOX_RECV, mbox_idx,
+                          (long)msg, msg_length, IGNORE, IGNORE);
 }
 /************************************************************/
