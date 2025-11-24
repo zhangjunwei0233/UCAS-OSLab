@@ -111,6 +111,7 @@ void do_sleep(uint32_t sleep_time)
 
     current_running->wakeup_time = now + interval;
     do_block(&current_running->list, &sleep_queue);
+    do_scheduler();
 }
 
 void do_block(list_node_t *pcb_node, list_head *queue)
@@ -121,8 +122,6 @@ void do_block(list_node_t *pcb_node, list_head *queue)
     list_del(pcb_node);
     /* queue the task on the specified wait queue */
     list_add_tail(pcb_node, queue);
-    /* pick a new runnable task */
-    do_scheduler();
 }
 
 void do_unblock(list_node_t *pcb_node)
@@ -212,6 +211,7 @@ int do_kill(pid_t pid)
         return -1;
     }
 
+    // TODO: 注意双核的时候要判断其他核心的current_running
     // if is current running task, exit
     if (target == current_running) {
         do_exit();
@@ -246,6 +246,7 @@ int do_waitpid(pid_t pid)
     }
 
     do_block(&current_running->list, &target->wait_list);
+    do_scheduler();
     return pid;
 }
 

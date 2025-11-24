@@ -85,6 +85,7 @@ void do_mutex_lock_acquire(int mlock_idx)
     while (!spin_lock_try_acquire(&mlock->lock)) {
         /* block current task when the lock is held */
         do_block(&current_running->list, &mlock->block_queue);
+        do_scheduler();
     }
 
     mlock->owner = current_running->pid;
