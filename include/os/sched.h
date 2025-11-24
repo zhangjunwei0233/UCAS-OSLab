@@ -58,6 +58,7 @@ typedef enum {
     TASK_BLOCKED,
     TASK_RUNNING,
     TASK_READY,
+    TASK_KILLED,
     TASK_EXITED,
 } task_status_t;
 

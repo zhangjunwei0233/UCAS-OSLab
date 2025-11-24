@@ -25,6 +25,7 @@ static pcb_t *__find_pcb(pid_t pid);
 static void __release_waiters(pcb_t *task);
 static pcb_t *__alloc_free_pcb(void);
 static void __release_task_stack(pcb_t *task);
+static void __terminate_task(pcb_t *task);
 extern void ret_from_exception(void);
 
 #define EXEC_MAX_ARGC 16
@@ -67,42 +68,57 @@ void do_scheduler(void)
     /* Do not touch this comment. Reserved for future projects. */
     /************************************************************/
 
-    // Pick next runnable task, defaulting to pid0 when idle.
+    /* Scheduler flow:
+     *   1. Clean up the previously running task (if it was killed) or
+     *      requeue it when it is still runnable.
+     *   2. Pull the next candidate from the ready queue (falling back to
+     *      pid0 when idle) and discard any killed entries encountered.
+     *   3. Mark the selected task RUNNING and context-switch if it differs
+     *      from the current one.
+     * This deferred kill handling guarantees that tasks sleeping on other
+     * cores are reclaimed only when the scheduler safely owns them. */
     pcb_t *prev = current_running;
     pcb_t *next;
 
-    if (list_empty(&ready_queue)) {
-        next = &pid0_pcb;
-    } else {
-        list_node_t *node = ready_queue.next;
-        list_del(node);
-        next = list_entry(node, pcb_t, list);
-    }
-
-    // If there's nothing else to run, keep the current task (pid0) active.
-    if (next == prev) {
-        current_running = next;
-        next->status = TASK_RUNNING;
-        return;
-    }
-
-    // Requeue the previous task if it is still runnable.
-    if (prev->status == TASK_RUNNING && prev != &pid0_pcb) {
+    // handle previous running task
+    if (prev->status == TASK_KILLED && prev != &pid0_pcb) {
+        __terminate_task(prev);
+    } else if (prev->status == TASK_RUNNING && prev != &pid0_pcb) {
         prev->status = TASK_READY;
         list_add_tail(&prev->list, &ready_queue);
     }
 
-    // Update current_running
-    next->status = TASK_RUNNING;
+    // Select next running
+    while (1) {
+        if (list_empty(&ready_queue)) {
+            next = &pid0_pcb;
+        } else {
+            list_node_t *node = ready_queue.next;
+            list_del(node);
+            next = list_entry(node, pcb_t, list);
+        }
+
+        if (next != &pid0_pcb && next->status == TASK_KILLED) {
+            __terminate_task(next);
+            continue;
+        }
+
+        break;
+    }
+
     current_running = next;
+    next->status = TASK_RUNNING;
+
+    if (next == prev) {
+        return;
+    }
 
     switch_to(prev, next);
 }
 
 void do_sleep(uint32_t sleep_time)
 {
-    // TODO: [p2-task3] sleep(seconds)
-    // NOTE: you can assume: 1 second = 1 `timebase` ticks
+    // you can assume: 1 second = 1 `timebase` ticks
     // 1. block the current_running
     // 2. set the wake up time for the blocked task
     // 3. reschedule because the current_running is blocked.
@@ -197,10 +213,7 @@ void do_exit(void)
         return;
     }
 
-    current_running->status = TASK_EXITED;
-    do_mutex_release_owner(current_running->pid);
-    __release_task_stack(current_running);
-    __release_waiters(current_running);
+    __terminate_task(current_running);
     do_scheduler();
 }
 
@@ -211,22 +224,17 @@ int do_kill(pid_t pid)
         return -1;
     }
 
-    // TODO: 注意双核的时候要判断其他核心的current_running
-    // if is current running task, exit
-    if (target == current_running) {
-        do_exit();
+    if (target->status == TASK_EXITED || target->status == TASK_KILLED) {
         return 0;
     }
 
-    // else remove it from queues, then exit
-    if (target->status == TASK_READY || target->status == TASK_BLOCKED) {
+    // If a blocked task gets killed, insert it to ready_queue first
+    if (target->status == TASK_BLOCKED) {
         list_del(&target->list);
+        list_add_tail(&target->list, &ready_queue);
     }
 
-    target->status = TASK_EXITED;
-    do_mutex_release_owner(target->pid);
-    __release_task_stack(target);
-    __release_waiters(target);
+    target->status = TASK_KILLED;
     return 0;
 }
 
@@ -269,6 +277,9 @@ void do_process_show(void)
                 break;
             case TASK_BLOCKED:
                 status_str = "BLOCKED";
+                break;
+            case TASK_KILLED:
+                status_str = "KILLED";
                 break;
             default:
                 status_str = "EXITED";
@@ -338,6 +349,18 @@ static void __release_task_stack(pcb_t *task)
         freeUserPage(task->user_stack_base, 1);
         task->user_stack_base = 0;
     }
+}
+
+static void __terminate_task(pcb_t *task)
+{
+    if (task == NULL || task == &pid0_pcb) {
+        return;
+    }
+
+    task->status = TASK_EXITED;
+    do_mutex_release_owner(task->pid);
+    __release_task_stack(task);
+    __release_waiters(task);
 }
 
 static ptr_t __setup_user_stack(ptr_t user_stack_top, int argc, char *argv[],
