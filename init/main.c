@@ -11,6 +11,7 @@
 #include <os/string.h>
 #include <os/mm.h>
 #include <os/time.h>
+#include <os/smp.h>
 #include <sys/syscall.h>
 #include <screen.h>
 #include <printk.h>
@@ -28,8 +29,13 @@ char buf[VERSION_BUF];
 task_info_t tasks[TASK_MAXNUM];
 short task_num = 0;
 
+static void __setup_idle_pcbs(void);
+static void __bind_cpu_idle(uint64_t hart);
+static void __boot_core_init(uint64_t hart);
+static void __secondary_core_init(uint64_t hart);
+static void __start_cpu_timer(void);
 
-static void init_jmptab(void)
+static void __init_jmptab(void)
 {
     volatile long (*(*jmptab))() = (volatile long (*(*))())KERNEL_JMPTAB_BASE;
 
@@ -54,7 +60,10 @@ static void init_jmptab(void)
 
 }
 
-static void init_task_info(void)
+/*
+ *  Read task info from SD card to Task info array
+ */
+static void __init_task_info(void)
 {
     uint32_t appinfo_size =
         *(uint32_t *)BOOT_INFO_ADDR(BOOT_INFO_APPINFO_SIZE_OFFSET);
@@ -100,28 +109,40 @@ static void init_task_info(void)
     }
 }
 
-/************************************************************/
-static void init_pcb(void)
+/*
+ *  Initialize idle processes' pcb blocks
+ *
+ *  Each CPU core has its own kernel stack and runs its own
+ *  idle process (Since multiple CPU cores could idle at the
+ *  same time, so we need seperate idle processes and
+ *  resources like stack)
+ */
+static void __setup_idle_pcbs(void)
 {
-    /* TODO: [p2-task1] load needed tasks and init their corresponding PCB */
+    for (uint64_t hart = 0; hart < NR_CPUS; ++hart) {
+        pcb_t *idle = &pid0_pcb[hart];
+        memset(idle, 0, sizeof(pcb_t));
+        list_init(&idle->list);
+        list_init(&idle->wait_list);
+        idle->pid = 0;
+        idle->status = TASK_RUNNING;
+        idle->cursor_x = 0;
+        idle->cursor_y = 0;
+        idle->wakeup_time = 0;
+        pid0_stack[hart] =
+            INIT_KERNEL_STACK + (2 * hart + 1) * PAGE_SIZE;
+        idle->kernel_sp = pid0_stack[hart];
+        idle->user_sp = (ptr_t)NULL;
+    }
+}
+
+static void __setup_initial_tasks_pcb(void)
+{
+    /* [p2-task1] load needed tasks and init their corresponding PCB */
     process_id = 1; // User Process starts from 1
     list_init(&ready_queue);
     list_init(&sleep_queue);
 
-    // Initialize pid0_pcb (refers to the current main process)
-    list_init(&pid0_pcb.list);
-    list_init(&pid0_pcb.wait_list);
-    pid0_pcb.pid = 0;
-    pid0_pcb.kernel_sp = (ptr_t)pid0_stack;
-    pid0_pcb.user_sp = (ptr_t)NULL;  // to be saved on SAVE_CONTEXT
-    pid0_pcb.status = TASK_RUNNING;
-    pid0_pcb.cursor_x = 0;
-    pid0_pcb.cursor_y = 0;
-    pid0_pcb.wakeup_time = 0;
-
-    /* Ensure traps from pid0 have a valid kernel stack pointer in sscratch. */
-    register reg_t scratch = (reg_t)(pid0_stack - sizeof(regs_context_t));
-    asm volatile("csrw sscratch, %0" : : "r"(scratch) : "memory");
 
     // Initialize each task's PCB
     const char needed_tasks[][16] = {"shell"};
@@ -161,12 +182,12 @@ static void init_pcb(void)
         // Append to Ready-Queue
         list_add_tail(&target->list, &ready_queue);
     }
-
-    // Set current running
-    current_running = &pid0_pcb;
 }
 
-static void init_syscall(void)
+/*
+ *  init_syscall  -  register a syscall table
+ */
+static void __init_syscall(void)
 {
     // TODO: [p2-task3] initialize system call table.
     syscall[SYSCALL_EXEC]         = (long (*)())do_exec;
@@ -204,18 +225,48 @@ static void init_syscall(void)
     syscall[SYSCALL_MBOX_SEND]    = (long (*)())do_mbox_send;
     syscall[SYSCALL_MBOX_RECV]    = (long (*)())do_mbox_recv;
 }
+
 /************************************************************/
 
-int main(void)
+/*
+ *  Activate cpu idle  -  Bind the running hart into its idle PCB
+ *
+ *  Bind the running hart to its idle PCB so the bootstrap context
+ *  merges into the normal scheduler path:
+ *  both `current_running` (via TP) and `sscratch` must already
+ *  reference a valid PCB/trap frame before the first exception.
+ */
+static void __bind_cpu_idle(uint64_t hart)
 {
+    if (hart >= NR_CPUS) {
+        hart = 0;
+    }
+    pcb_t *idle = &pid0_pcb[hart];
+    current_running = idle;
+    // Ensure traps from pid0 have a valid kernel stack pointer in sscratch
+    reg_t scratch = (reg_t)(pid0_stack[hart] - sizeof(regs_context_t));
+    asm volatile("csrw sscratch, %0" : : "r"(scratch) : "memory");
+}
+
+static void __start_cpu_timer(void)
+{
+    bios_set_timer(get_ticks() + TIMER_INTERVAL);
+    enable_interrupt();
+}
+
+static void __boot_core_init(uint64_t hart)
+{
+    (void)hart;
     // Init jump table provided by kernel and bios(ΦωΦ)
-    init_jmptab();
+    __init_jmptab();
 
     // Init task information (〃'▽'〃)
-    init_task_info();
+    __init_task_info();
 
     // Init Process Control Blocks |•'-'•) ✧
-    init_pcb();
+    __setup_idle_pcbs();
+    __bind_cpu_idle(0);
+    __setup_initial_tasks_pcb();
     printk("> [INIT] PCB initialization succeeded.\n");
 
     // Read CPU frequency (｡•ᴗ-)_
@@ -229,22 +280,54 @@ int main(void)
     init_mbox();
     printk("> [INIT] Lock mechanism initialization succeeded.\n");
 
+    // Init smp
+    smp_init();
+
     // Init interrupt (^_^)
     init_exception();
     printk("> [INIT] Interrupt processing initialization succeeded.\n");
 
     // Init system call table (0_0)
-    init_syscall();
+    __init_syscall();
     printk("> [INIT] System call initialized successfully.\n");
 
     // Init screen (QAQ)
     init_screen();
     printk("> [INIT] SCREEN initialization succeeded.\n");
+}
 
-    // TODO: [p2-task4] Setup timer interrupt and enable all interrupt globally
-    // NOTE: The function of sstatus.sie is different from sie's
-    bios_set_timer(get_ticks() + TIMER_INTERVAL);
-    enable_interrupt();
+static void __secondary_core_init(uint64_t hart)
+{
+    // Bind core to its idle process
+    __bind_cpu_idle(hart);
+}
+/************************************************************/
+
+int main(void)
+{
+    uint64_t hart = get_current_cpu_id();
+
+    // Initialization
+    if (hart == 0) {
+        __boot_core_init(hart);
+    } else {
+        __secondary_core_init(hart);
+    }
+
+    // Register STVEC and setup SSIE, STIE
+    setup_exception();
+
+    // Turn on timer and setup SSTATUS
+    __start_cpu_timer();
+
+    // Mark current core as online
+    smp_mark_online(hart);
+    printk("> [SMP] Hart %lu started.\n", (unsigned long)hart);
+
+    if (hart == 0) {
+        // Wake the rest of the harts once global init is complete.
+        wakeup_other_hart();
+    }
 
     while (1) {
         // If you do non-preemptive scheduling, it's used to surrender control

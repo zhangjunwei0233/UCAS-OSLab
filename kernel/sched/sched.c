@@ -8,12 +8,13 @@
 #include <os/string.h>
 #include <os/task.h>
 #include <os/time.h>
+#include <os/smp.h>
 #include <printk.h>
 #include <screen.h>
 
 pcb_t pcb[NUM_MAX_TASK];
-const ptr_t pid0_stack = INIT_KERNEL_STACK + PAGE_SIZE;
-pcb_t pid0_pcb;
+ptr_t pid0_stack[NR_CPUS];
+pcb_t pid0_pcb[NR_CPUS];
 
 LIST_HEAD(ready_queue);
 LIST_HEAD(sleep_queue);
@@ -27,6 +28,26 @@ static pcb_t *__alloc_free_pcb(void);
 static void __release_task_stack(pcb_t *task);
 static void __terminate_task(pcb_t *task);
 extern void ret_from_exception(void);
+static inline pcb_t *__idle_of(uint64_t hart)
+{
+    if (hart >= NR_CPUS) {
+        hart = 0;
+    }
+    return &pid0_pcb[hart];
+}
+
+static inline int __is_idle_task(pcb_t *task)
+{
+    if (task == NULL) {
+        return 0;
+    }
+    for (int i = 0; i < NR_CPUS; ++i) {
+        if (task == &pid0_pcb[i]) {
+            return 1;
+        }
+    }
+    return 0;
+}
 
 #define EXEC_MAX_ARGC 16
 static ptr_t __setup_user_stack(ptr_t user_stack_top, int argc, char *argv[],
@@ -61,7 +82,7 @@ void init_pcb_stack(ptr_t kernel_stack, ptr_t user_stack, ptr_t entry_point,
 
 void do_scheduler(void)
 {
-    // TODO: [p2-task3] Check sleep queue to wake up PCBs
+    // [p2-task3] Check sleep queue to wake up PCBs
     check_sleeping();
 
     /************************************************************/
@@ -78,12 +99,14 @@ void do_scheduler(void)
      * This deferred kill handling guarantees that tasks sleeping on other
      * cores are reclaimed only when the scheduler safely owns them. */
     pcb_t *prev = current_running;
+    uint64_t hart_id = get_current_cpu_id();
+    pcb_t *idle = __idle_of(hart_id);
     pcb_t *next;
 
     // handle previous running task
-    if (prev->status == TASK_KILLED && prev != &pid0_pcb) {
+    if (prev->status == TASK_KILLED && !__is_idle_task(prev)) {
         __terminate_task(prev);
-    } else if (prev->status == TASK_RUNNING && prev != &pid0_pcb) {
+    } else if (prev->status == TASK_RUNNING && !__is_idle_task(prev)) {
         prev->status = TASK_READY;
         list_add_tail(&prev->list, &ready_queue);
     }
@@ -91,14 +114,14 @@ void do_scheduler(void)
     // Select next running
     while (1) {
         if (list_empty(&ready_queue)) {
-            next = &pid0_pcb;
+            next = idle;
         } else {
             list_node_t *node = ready_queue.next;
             list_del(node);
             next = list_entry(node, pcb_t, list);
         }
 
-        if (next != &pid0_pcb && next->status == TASK_KILLED) {
+        if (!__is_idle_task(next) && next->status == TASK_KILLED) {
             __terminate_task(next);
             continue;
         }
@@ -209,7 +232,7 @@ pid_t do_exec(char *name, int argc, char *argv[])
 
 void do_exit(void)
 {
-    if (current_running == &pid0_pcb) {
+    if (__is_idle_task(current_running)) {
         return;
     }
 
@@ -220,7 +243,7 @@ void do_exit(void)
 int do_kill(pid_t pid)
 {
     pcb_t *target = __find_pcb(pid);
-    if (target == NULL || target == &pid0_pcb) {
+    if (target == NULL || __is_idle_task(target)) {
         return -1;
     }
 
@@ -315,8 +338,8 @@ static pcb_t *__find_pcb(pid_t pid)
         return NULL;
     }
 
-    if (pid0_pcb.pid == pid) {
-        return &pid0_pcb;
+    if (pid == 0) {
+        return &pid0_pcb[0];
     }
 
     for (int i = 0; i < NUM_MAX_TASK; ++i) {
@@ -353,7 +376,7 @@ static void __release_task_stack(pcb_t *task)
 
 static void __terminate_task(pcb_t *task)
 {
-    if (task == NULL || task == &pid0_pcb) {
+    if (task == NULL || __is_idle_task(task)) {
         return;
     }
 

@@ -14,7 +14,11 @@ ENTRY(_start)
   csrw CSR_SIE, zero
   csrw CSR_SIP, zero
 
-  /* TODO: [p1-task2] clear BSS for flat non-ELF images */
+  // [p3-task3] only main core clears BSS section
+  csrr t0, CSR_MHARTID
+  bnez t0, clear_bss_done
+
+  /* [p1-task2] clear BSS for flat non-ELF images */
   la t0, __bss_start
   la t1, __BSS_END__
 
@@ -24,9 +28,15 @@ ENTRY(_start)
     addi t0, t0, 8
     blt t0, t1, bss_loop
 
+  clear_bss_done:
 
-  /* TODO: [p1-task2] setup C environment */
+  /* [p1-task2] setup C environment */
+  /* allocate a dedicated bootstrap stack per hart */
+  csrr t1, CSR_MHARTID
+  slli t1, t1, 13         /* 2 * PAGE_SIZE offset per hart, page size 4096 */
   li sp, KERNEL_STACK
+  add sp, sp, t1
+
 
   call main
 

@@ -7,9 +7,16 @@
 #include <printk.h>
 #include <assert.h>
 #include <screen.h>
+#include <csr.h>
 
 handler_t irq_table[IRQC_COUNT];
 handler_t exc_table[EXCC_COUNT];
+
+static inline void clear_soft_pending(void)
+{
+    uint64_t mask = SIE_SSIE;
+    asm volatile("csrc sip, %0" : : "r"(mask) : "memory");
+}
 
 void interrupt_helper(regs_context_t *regs, uint64_t stval, uint64_t scause)
 {
@@ -30,9 +37,22 @@ void handle_irq_timer(regs_context_t *regs, uint64_t stval, uint64_t scause)
     do_scheduler();
 }
 
+static void handle_irq_soft(regs_context_t *regs, uint64_t stval, uint64_t scause)
+{
+    (void)regs;
+    (void)stval;
+    (void)scause;
+    clear_soft_pending();
+}
+
+/*
+ * init_exception - populate the exception/interrupt dispatch tables.
+ * Each hart must still call setup_exception() later to program stvec and
+ * enable the desired interrupt bits once its local context is ready.
+ */
 void init_exception()
 {
-    /* TODO: [p2-task3] initialize exc_table */
+    /* [p2-task3] initialize exc_table */
     /* NOTE: handle_syscall, handle_other, etc.*/
     exc_table[EXCC_INST_MISALIGNED]  = handle_other;
     exc_table[EXCC_INST_ACCESS]      = handle_other;
@@ -45,10 +65,10 @@ void init_exception()
     exc_table[EXCC_STORE_PAGE_FAULT] = handle_other;
 
 
-    /* TODO: [p2-task4] initialize irq_table */
+    /* [p2-task4] initialize irq_table */
     /* NOTE: handle_int, handle_other, etc.*/
     irq_table[IRQC_U_SOFT]  = handle_other;
-    irq_table[IRQC_S_SOFT]  = handle_other;
+    irq_table[IRQC_S_SOFT]  = handle_irq_soft;
     irq_table[IRQC_M_SOFT]  = handle_other;
     irq_table[IRQC_U_TIMER] = handle_other;
     irq_table[IRQC_S_TIMER] = handle_irq_timer;
@@ -56,9 +76,6 @@ void init_exception()
     irq_table[IRQC_U_EXT]   = handle_other;
     irq_table[IRQC_S_EXT]   = handle_other;
     irq_table[IRQC_M_EXT]   = handle_other;
-
-    /* TODO: [p2-task3] set up the entrypoint of exceptions */
-    setup_exception();
 }
 
 void handle_other(regs_context_t *regs, uint64_t stval, uint64_t scause)

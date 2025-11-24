@@ -8,7 +8,7 @@ ENTRY(setup_exception)
   csrw CSR_STVEC, t0
 
   /* TODO: [p2-task4] enable interrupts globally */
-  li t0, SIE_STIE
+  li t0, SIE_STIE | SIE_SSIE
   csrs CSR_SIE, t0
 
   jr ra

@@ -4,16 +4,42 @@
 #include <os/lock.h>
 #include <os/kernel.h>
 
-static spin_lock_t kernel_lock = {UNLOCKED};
+static spin_lock_t kernel_lock;
+static volatile int cpu_online[NR_CPUS];
 
 void smp_init()
 {
-    /* TODO: P3-TASK3 multicore*/
+    spin_lock_init(&kernel_lock);
 }
 
 void wakeup_other_hart()
 {
-    /* TODO: P3-TASK3 multicore*/
+    unsigned long mask = 0;
+    uint64_t self = get_current_cpu_id();
+
+    for (uint64_t hart = 0; hart < NR_CPUS; ++hart) {
+        if (hart == self) {
+            continue;
+        }
+        if (!cpu_online[hart]) {
+            mask |= (1UL << hart);
+        }
+    }
+
+    if (mask == 0) {
+        return;
+    }
+
+    send_ipi(&mask);
+
+    for (uint64_t hart = 0; hart < NR_CPUS; ++hart) {
+        if (!(mask & (1UL << hart))) {
+            continue;
+        }
+        while (!cpu_online[hart]) {
+            ;
+        }
+    }
 }
 
 void lock_kernel()
@@ -24,4 +50,13 @@ void lock_kernel()
 void unlock_kernel()
 {
     spin_lock_release(&kernel_lock);
+}
+
+void smp_mark_online(uint64_t hart)
+{
+    if (hart >= NR_CPUS) {
+        return;
+    }
+    cpu_online[hart] = 1;
+    asm volatile("fence rw, rw" ::: "memory");
 }

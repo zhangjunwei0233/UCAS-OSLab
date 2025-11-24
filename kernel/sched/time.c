@@ -33,7 +33,7 @@ void latency(uint64_t time)
 
 void check_sleeping(void)
 {
-    // TODO: [p2-task3] Pick out tasks that should wake up from the sleep queue
+    // [p2-task3] Pick out tasks that should wake up from the sleep queue
     if (list_empty(&sleep_queue)) {
         return;
     }

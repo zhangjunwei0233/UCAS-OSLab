@@ -102,8 +102,8 @@ register pcb_t * current_running asm("tp");
 extern pid_t process_id;
 
 extern pcb_t pcb[NUM_MAX_TASK];
-extern pcb_t pid0_pcb;
-extern const ptr_t pid0_stack;
+extern pcb_t pid0_pcb[];
+extern ptr_t pid0_stack[];
 extern void init_pcb_stack(ptr_t kernel_stack, ptr_t user_stack,
                            ptr_t entry_point, pcb_t *pcb,
                            reg_t arg0, reg_t arg1, reg_t arg2, reg_t arg3);
