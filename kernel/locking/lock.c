@@ -9,20 +9,10 @@ barrier_t barriers[BARRIER_NUM];
 condition_t conditions[CONDITION_NUM];
 semaphore_t semaphores[SEMAPHORE_NUM];
 mailbox_t mboxes[MBOX_NUM];
-spin_lock_t mbox_table_lock;
-
-static void __enqueue_current(list_head *queue)
-{
-    pcb_t *task = current_running;
-    task->status = TASK_BLOCKED;
-    list_del(&task->list);
-    list_add_tail(&task->list, queue);
-}
 
 void init_locks(void)
 {
     for (int i = 0; i < LOCK_NUM; ++i) {
-        spin_lock_init(&mlocks[i].lock);
         list_init(&mlocks[i].block_queue);
         /* key==-1 marks an unused slot */
         mlocks[i].key = -1;
@@ -82,19 +72,24 @@ void do_mutex_lock_acquire(int mlock_idx)
 
     mutex_lock_t *mlock = &mlocks[mlock_idx];
 
-    while (!spin_lock_try_acquire(&mlock->lock)) {
+    while (1) {
+        if (mlock->key == -1) {
+            return;
+        }
+        if (mlock->owner == -1) {
+            mlock->owner = current_running->pid;
+            return;
+        }
+
         /* block current task when the lock is held */
         do_block(&current_running->list, &mlock->block_queue);
         do_scheduler();
     }
-
-    mlock->owner = current_running->pid;
 }
 
 static void __mutex_unlock(mutex_lock_t *mlock)
 {
     mlock->owner = -1;
-    spin_lock_release(&mlock->lock);
 
     if (!list_empty(&mlock->block_queue)) {
         /* wake the first waiter so it can compete for the lock */
@@ -136,7 +131,6 @@ void do_mutex_release_owner(pid_t owner)
 void init_barriers(void)
 {
     for (int i = 0; i < BARRIER_NUM; ++i) {
-        spin_lock_init(&barriers[i].lock);
         list_init(&barriers[i].wait_queue);
         barriers[i].key = -1;
         barriers[i].goal = 0;
@@ -166,12 +160,10 @@ int do_barrier_init(int key, int goal)
     }
 
     barrier_t *bar = &barriers[empty_idx];
-    spin_lock_acquire(&bar->lock);
     list_init(&bar->wait_queue);
     bar->key = key;
     bar->goal = goal;
     bar->arrived = 0;
-    spin_lock_release(&bar->lock);
     return empty_idx;
 }
 
@@ -183,9 +175,7 @@ void do_barrier_wait(int bar_idx)
 
     barrier_t *bar = &barriers[bar_idx];
 
-    spin_lock_acquire(&bar->lock);
     if (bar->key == -1 || bar->goal <= 0) {
-        spin_lock_release(&bar->lock);
         return;
     }
 
@@ -193,8 +183,7 @@ void do_barrier_wait(int bar_idx)
 
     // Still need to wait
     if (bar->arrived < bar->goal) {
-        __enqueue_current(&bar->wait_queue);
-        spin_lock_release(&bar->lock);
+        do_block(&current_running->list, &bar->wait_queue);
         do_scheduler();
         return;
     }
@@ -205,7 +194,6 @@ void do_barrier_wait(int bar_idx)
         list_node_t *node = bar->wait_queue.next;
         do_unblock(node);
     }
-    spin_lock_release(&bar->lock);
 }
 
 void do_barrier_destroy(int bar_idx)
@@ -216,9 +204,7 @@ void do_barrier_destroy(int bar_idx)
 
     barrier_t *bar = &barriers[bar_idx];
 
-    spin_lock_acquire(&bar->lock);
     if (bar->key == -1) {
-        spin_lock_release(&bar->lock);
         return;
     }
 
@@ -231,14 +217,12 @@ void do_barrier_destroy(int bar_idx)
     bar->key = -1;
     bar->goal = 0;
     bar->arrived = 0;
-    spin_lock_release(&bar->lock);
 }
 
 /************************************************************/
 void init_conditions(void)
 {
     for (int i = 0; i < CONDITION_NUM; ++i) {
-        spin_lock_init(&conditions[i].lock);
         list_init(&conditions[i].wait_queue);
         conditions[i].key = -1;
     }
@@ -263,10 +247,8 @@ int do_condition_init(int key)
     }
 
     condition_t *cond = &conditions[empty_idx];
-    spin_lock_acquire(&cond->lock);
     list_init(&cond->wait_queue);
     cond->key = key;
-    spin_lock_release(&cond->lock);
     return empty_idx;
 }
 
@@ -278,14 +260,11 @@ void do_condition_wait(int cond_idx, int mutex_idx)
 
     condition_t *cond = &conditions[cond_idx];
 
-    spin_lock_acquire(&cond->lock);
     if (cond->key == -1) {
-        spin_lock_release(&cond->lock);
         return;
     }
 
-    __enqueue_current(&cond->wait_queue);
-    spin_lock_release(&cond->lock);
+    do_block(&current_running->list, &cond->wait_queue);
 
     do_mutex_lock_release(mutex_idx); // Release mutex lock to avoid dead lock
     do_scheduler();
@@ -300,9 +279,7 @@ void do_condition_signal(int cond_idx)
 
     condition_t *cond = &conditions[cond_idx];
 
-    spin_lock_acquire(&cond->lock);
     if (cond->key == -1) {
-        spin_lock_release(&cond->lock);
         return;
     }
 
@@ -311,7 +288,6 @@ void do_condition_signal(int cond_idx)
         do_unblock(node);
     }
 
-    spin_lock_release(&cond->lock);
 }
 
 void do_condition_broadcast(int cond_idx)
@@ -322,9 +298,7 @@ void do_condition_broadcast(int cond_idx)
 
     condition_t *cond = &conditions[cond_idx];
 
-    spin_lock_acquire(&cond->lock);
     if (cond->key == -1) {
-        spin_lock_release(&cond->lock);
         return;
     }
 
@@ -333,7 +307,6 @@ void do_condition_broadcast(int cond_idx)
         do_unblock(node);
     }
 
-    spin_lock_release(&cond->lock);
 }
 
 void do_condition_destroy(int cond_idx)
@@ -344,9 +317,7 @@ void do_condition_destroy(int cond_idx)
 
     condition_t *cond = &conditions[cond_idx];
 
-    spin_lock_acquire(&cond->lock);
     if (cond->key == -1) {
-        spin_lock_release(&cond->lock);
         return;
     }
 
@@ -356,13 +327,11 @@ void do_condition_destroy(int cond_idx)
     }
 
     cond->key = -1;
-    spin_lock_release(&cond->lock);
 }
 
 void init_semaphores(void)
 {
     for (int i = 0; i < SEMAPHORE_NUM; ++i) {
-        spin_lock_init(&semaphores[i].lock);
         list_init(&semaphores[i].wait_queue);
         semaphores[i].key = -1;
         semaphores[i].count = -1;
@@ -391,7 +360,6 @@ int do_semaphore_init(int key, int init)
     }
 
     semaphore_t *sema = &semaphores[empty_idx];
-    spin_lock_init(&sema->lock);
     list_init(&sema->wait_queue);
     sema->key = key;
     sema->count = init;
@@ -407,21 +375,16 @@ void do_semaphore_down(int sema_idx)
     semaphore_t *sema = &semaphores[sema_idx];
 
     while (1) {
-        spin_lock_acquire(&sema->lock);
-
         if (sema->key == -1 || sema->count < 0) {
-            spin_lock_release(&sema->lock);
             return;
         }
 
         if (sema->count > 0) {
             sema->count--;
-            spin_lock_release(&sema->lock);
             return;
         }
 
-        __enqueue_current(&sema->wait_queue);
-        spin_lock_release(&sema->lock);
+        do_block(&current_running->list, &sema->wait_queue);
         do_scheduler();
     }
 }
@@ -434,9 +397,7 @@ void do_semaphore_up(int sema_idx)
 
     semaphore_t *sema = &semaphores[sema_idx];
 
-    spin_lock_acquire(&sema->lock);
     if (sema->key == -1 || sema->count < 0) {
-        spin_lock_release(&sema->lock);
         return;
     }
 
@@ -445,8 +406,6 @@ void do_semaphore_up(int sema_idx)
         list_node_t *node = sema->wait_queue.next;
         do_unblock(node);
     }
-
-    spin_lock_release(&sema->lock);
 }
 
 void do_semaphore_destroy(int sema_idx)
@@ -457,9 +416,7 @@ void do_semaphore_destroy(int sema_idx)
 
     semaphore_t *sema = &semaphores[sema_idx];
 
-    spin_lock_acquire(&sema->lock);
     if (sema->key == -1 || sema->count < 0) {
-        spin_lock_release(&sema->lock);
         return;
     }
 
@@ -471,8 +428,6 @@ void do_semaphore_destroy(int sema_idx)
 
     sema->count = -1;
     sema->key = -1;
-
-    spin_lock_release(&sema->lock);
 }
 
 /************************************************************/
@@ -492,10 +447,8 @@ static int __mbox_valid_index(int idx)
 
 void init_mbox(void)
 {
-    spin_lock_init(&mbox_table_lock);
     for (int i = 0; i < MBOX_NUM; ++i) {
         mailbox_t *mb = &mboxes[i];
-        spin_lock_init(&mb->lock);
         list_init(&mb->send_queue);
         list_init(&mb->recv_queue);
         mb->ref_count = 0;
@@ -513,8 +466,6 @@ int do_mbox_open(char *name)
         return -1;
     }
 
-    spin_lock_acquire(&mbox_table_lock);
-
     // Try to find mbox by name, create if new
     int empty_idx = -1;
 
@@ -522,7 +473,6 @@ int do_mbox_open(char *name)
         mailbox_t *mb = &mboxes[i];
         if (mb->valid && strcmp(mb->name, name) == 0) {
             mb->ref_count++;
-            spin_lock_release(&mbox_table_lock);
             return i;
         }
         if (!mb->valid && empty_idx == -1) {
@@ -531,12 +481,10 @@ int do_mbox_open(char *name)
     }
 
     if (empty_idx == -1) {  // Mbox full
-        spin_lock_release(&mbox_table_lock);
         return -1;
     }
 
     mailbox_t *mb = &mboxes[empty_idx];
-    spin_lock_acquire(&mb->lock);
     list_init(&mb->send_queue);
     list_init(&mb->recv_queue);
     mb->ref_count = 1;
@@ -546,9 +494,6 @@ int do_mbox_open(char *name)
     mb->data_count = 0;
     strncpy(mb->name, name, MAX_MBOX_LENGTH - 1);
     mb->name[MAX_MBOX_LENGTH - 1] = '\0';
-    spin_lock_release(&mb->lock);
-
-    spin_lock_release(&mbox_table_lock);
     return empty_idx;
 }
 
@@ -558,21 +503,14 @@ void do_mbox_close(int mbox_idx)
         return;
     }
 
-    spin_lock_acquire(&mbox_table_lock);
-
     mailbox_t *mb = &mboxes[mbox_idx];
-    spin_lock_acquire(&mb->lock);
 
     if (!mb->valid || mb->ref_count <= 0) {
-        spin_lock_release(&mb->lock);
-        spin_lock_release(&mbox_table_lock);
         return;
     }
 
     mb->ref_count--;
     if (mb->ref_count > 0) {
-        spin_lock_release(&mb->lock);
-        spin_lock_release(&mbox_table_lock);
         return;
     }
 
@@ -589,9 +527,6 @@ void do_mbox_close(int mbox_idx)
     while (!list_empty(&mb->recv_queue)) {
         __mbox_wake_waiter(&mb->recv_queue);
     }
-
-    spin_lock_release(&mb->lock);
-    spin_lock_release(&mbox_table_lock);
 }
 
 int do_mbox_send(int mbox_idx, void *msg, int msg_length)
@@ -613,17 +548,13 @@ int do_mbox_send(int mbox_idx, void *msg, int msg_length)
     int blocked = 0;
 
     while (1) {
-        spin_lock_acquire(&mb->lock);
-
         if (!mb->valid) {  // mbox must be valid
-            spin_lock_release(&mb->lock);
             return -1;
         }
 
         if (msg_length > MAX_MBOX_LENGTH - mb->data_count) {  // Send fail
-            __enqueue_current(&mb->send_queue);
+            do_block(&current_running->list, &mb->send_queue);
             blocked++;
-            spin_lock_release(&mb->lock);
             do_scheduler();
             continue;
         }
@@ -636,7 +567,6 @@ int do_mbox_send(int mbox_idx, void *msg, int msg_length)
         mb->data_count += msg_length;
 
         __mbox_wake_waiter(&mb->recv_queue);
-        spin_lock_release(&mb->lock);
         return blocked;
     }
 }
@@ -656,17 +586,13 @@ int do_mbox_recv(int mbox_idx, void *msg, int msg_length)
     int blocked = 0;
 
     while (1) {
-        spin_lock_acquire(&mb->lock);
-
         if (!mb->valid) {  // Mbox must be valid
-            spin_lock_release(&mb->lock);
             return -1;
         }
 
         if (mb->data_count < msg_length) {  // Read fail
-            __enqueue_current(&mb->recv_queue);
+            do_block(&current_running->list, &mb->recv_queue);
             blocked++;
-            spin_lock_release(&mb->lock);
             do_scheduler();
             continue;
         }
@@ -679,7 +605,6 @@ int do_mbox_recv(int mbox_idx, void *msg, int msg_length)
         mb->data_count -= msg_length;
 
         __mbox_wake_waiter(&mb->send_queue);
-        spin_lock_release(&mb->lock);
         return blocked;
     }
 }

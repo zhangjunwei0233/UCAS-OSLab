@@ -45,7 +45,6 @@ typedef struct spin_lock
 
 typedef struct mutex_lock
 {
-    spin_lock_t lock;
     list_head block_queue;
     int key;
     pid_t owner;
@@ -66,7 +65,6 @@ void do_mutex_release_owner(pid_t owner);
 /************************************************************/
 typedef struct barrier
 {
-    spin_lock_t lock;
     list_head wait_queue;
     int key;
     int goal;
@@ -82,7 +80,6 @@ void do_barrier_destroy(int bar_idx);
 
 typedef struct condition
 {
-    spin_lock_t lock;
     list_head wait_queue;
     int key;
 } condition_t;
@@ -98,7 +95,6 @@ void do_condition_destroy(int cond_idx);
 
 typedef struct semaphore
 {
-    spin_lock_t lock;
     list_head wait_queue;
     int key;
     int count;
@@ -117,7 +113,6 @@ void do_semaphore_destroy(int sema_idx);
 typedef struct mailbox
 {
     char name[MAX_MBOX_LENGTH];
-    spin_lock_t lock;
     list_head send_queue;
     list_head recv_queue;
 
