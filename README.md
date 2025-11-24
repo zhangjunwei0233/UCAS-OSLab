@@ -54,3 +54,24 @@ shell receives user cmds and parse it into `name`, `argc` and `argv` can calls t
 - [x] Add soft interrupt handling.
     - Add a supervisor software-interrupt handler in `kernel/irq/irq.c` (clear sip’s SSIP bit and return) so future IPIs don’t panic
     - `setup_exception()` enables SIE_SSIE along with SIE_STIE.
+
+## Task 4: taskset command
+
+### Tasks finished:
+
+ - [x] Process metadata / inheritance
+    - Extend pcb_t with CPU affinity mask (uint64_t) plus a last_hart tracker for ps output.
+    - Initialize idle PCBs/shell PCBs with mask = (1 << NR_CPUS) - 1 inside `init/main.c`
+    - make `do_exec()` copy current_running->mask so children inherit parents
+ - [x] Scheduler enforcement
+    - Teach `do_scheduler()` to skip ready tasks whose mask doesn’t include the local hart.
+    - Update context-switch bookkeeping to set next->last_hart = hart_id
+ - [x] Syscall surface
+    - Add kernel helpers (do_set_affinity(pid, mask) / do_get_affinity(pid, uint64_t *mask) in `kernel/sched/sched.c`).
+    - Expose them through new syscall numbers.
+ - [x] Shell command implementation
+    - Extend test/shell.c to parse taskset commands:
+        - taskset mask program [args…] [&]: run program via `sys_exec`, then immediately call `sys_setaffinity(pid, mask)` so the child quickly adopts the requested CPUs even if it briefly ran elsewhere.
+        - taskset -p mask pid: direct mask update for an existing process.
+ - [x] ps enhancements
+    - Adjust do_process_show() to print each process’s allowed mask (hex) plus the hart it last ran on (or “-” if never scheduled).

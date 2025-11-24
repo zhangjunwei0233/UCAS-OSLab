@@ -28,6 +28,28 @@ static pcb_t *__alloc_free_pcb(void);
 static void __release_task_stack(pcb_t *task);
 static void __terminate_task(pcb_t *task);
 extern void ret_from_exception(void);
+
+static inline uint64_t __all_cpu_mask(void)
+{
+    if (NR_CPUS >= 64) {
+        return ~0ULL;
+    }
+    return (1UL << NR_CPUS) - 1;
+}
+
+static inline uint64_t __cpu_bit(uint64_t hart)
+{
+    if (hart >= 64) {
+        return 0;
+    }
+    return (1UL << hart);
+}
+
+static inline uint64_t __filter_mask(uint64_t mask)
+{
+    return mask & __all_cpu_mask();
+}
+
 static inline pcb_t *__idle_of(uint64_t hart)
 {
     if (hart >= NR_CPUS) {
@@ -100,6 +122,7 @@ void do_scheduler(void)
      * cores are reclaimed only when the scheduler safely owns them. */
     pcb_t *prev = current_running;
     uint64_t hart_id = get_current_cpu_id();
+    uint64_t hart_bit = __cpu_bit(hart_id);
     pcb_t *idle = __idle_of(hart_id);
     pcb_t *next;
 
@@ -111,26 +134,38 @@ void do_scheduler(void)
         list_add_tail(&prev->list, &ready_queue);
     }
 
-    // Select next running
-    while (1) {
-        if (list_empty(&ready_queue)) {
-            next = idle;
-        } else {
-            list_node_t *node = ready_queue.next;
-            list_del(node);
-            next = list_entry(node, pcb_t, list);
-        }
+    // Select next running that is allowed on this hart
+    next = NULL;
+    list_node_t *iter = ready_queue.next;
+    while (iter != &ready_queue) {
+        list_node_t *iter_next = iter->next;
+        pcb_t *task = list_entry(iter, pcb_t, list);
 
-        if (!__is_idle_task(next) && next->status == TASK_KILLED) {
-            __terminate_task(next);
+        // Task marked as killed, kill it
+        if (!__is_idle_task(task) && task->status == TASK_KILLED) {
+            list_del(iter);
+            __terminate_task(task);
+            iter = iter_next;
             continue;
         }
 
-        break;
+        // Task allowed on this har
+        if (hart_bit == 0 || (task->affinity_mask & hart_bit)) {
+            list_del(iter);
+            next = task;
+            break;
+        }
+
+        iter = iter_next;
+    }
+
+    if (next == NULL) {
+        next = idle;
     }
 
     current_running = next;
     next->status = TASK_RUNNING;
+    next->last_hart = hart_id;
 
     if (next == prev) {
         return;
@@ -211,6 +246,12 @@ pid_t do_exec(char *name, int argc, char *argv[])
     new_task->cursor_x = 0;
     new_task->cursor_y = 0;
     new_task->wakeup_time = 0;
+    uint64_t inherit_mask = current_running->affinity_mask;
+    if (inherit_mask == 0) {
+        inherit_mask = __all_cpu_mask();
+    }
+    new_task->affinity_mask = inherit_mask;
+    new_task->last_hart = NR_CPUS;
 
     // Prepare user stack (pass arguments to user main function)
     reg_t arg0 = 0, arg1 = 0;  // stores argc and argv
@@ -296,26 +337,73 @@ void do_process_show(void)
                 status_str = "RUNNING";
                 break;
             case TASK_READY:
-                status_str = "READY";
+                status_str = "READY  ";
                 break;
             case TASK_BLOCKED:
                 status_str = "BLOCKED";
                 break;
             case TASK_KILLED:
-                status_str = "KILLED";
+                status_str = "KILLED ";
                 break;
             default:
-                status_str = "EXITED";
+                status_str = "EXITED ";
                 break;
         }
 
-        printk("[%d] PID : %d\tSTATUS : %s\n", i, pcb[i].pid, status_str);
+        uint64_t mask = pcb[i].affinity_mask;
+        int is_running = (pcb[i].status == TASK_RUNNING &&
+                          pcb[i].last_hart < NR_CPUS);
+        if (is_running) {
+            printk("[%d] PID : %d\tSTATUS : %s\tmask: 0x%lx Running on core %lu\n",
+                   i, pcb[i].pid, status_str, mask, pcb[i].last_hart);
+        } else {
+            printk("[%d] PID : %d\tSTATUS : %s\tmask: 0x%lx\n",
+                   i, pcb[i].pid, status_str, mask);
+        }
     }
 }
 
 pid_t do_getpid(void)
 {
     return current_running->pid;
+}
+
+int do_set_affinity(pid_t pid, uint64_t mask)
+{
+    pcb_t *target = __find_pcb(pid);
+    if (target == NULL || __is_idle_task(target) ||
+        target->status == TASK_EXITED) {
+        return -1;
+    }
+
+    uint64_t filtered = __filter_mask(mask);
+    if (filtered == 0) {
+        return -1;
+    }
+
+    target->affinity_mask = filtered;
+
+    // If this process should not run on local hart
+    // do scheduler right away
+    if (target == current_running) {
+        uint64_t hart_bit = __cpu_bit(get_current_cpu_id());
+        if (hart_bit != 0 && (filtered & hart_bit) == 0) {
+            do_scheduler();
+        }
+    }
+
+    return 0;
+}
+
+long do_get_affinity(pid_t pid)
+{
+    pcb_t *target = __find_pcb(pid);
+    if (target == NULL || __is_idle_task(target) ||
+        target->status == TASK_EXITED) {
+        return -1;
+    }
+
+    return (long)target->affinity_mask;
 }
 
 static pcb_t *__alloc_free_pcb(void)
@@ -326,6 +414,7 @@ static pcb_t *__alloc_free_pcb(void)
             memset(slot, 0, sizeof(pcb_t));
             list_init(&slot->list);
             list_init(&slot->wait_list);
+            slot->last_hart = NR_CPUS;
             return slot;
         }
     }

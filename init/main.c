@@ -129,6 +129,8 @@ static void __setup_idle_pcbs(void)
         idle->cursor_x = 0;
         idle->cursor_y = 0;
         idle->wakeup_time = 0;
+        idle->last_hart = hart;
+        idle->affinity_mask = (hart < 64) ? (1UL << hart) : 0;
         pid0_stack[hart] =
             INIT_KERNEL_STACK + (2 * hart + 1) * PAGE_SIZE;
         idle->kernel_sp = pid0_stack[hart];
@@ -174,6 +176,9 @@ static void __setup_initial_tasks_pcb(void)
         target->cursor_x = 0;
         target->cursor_y = 0;
         target->wakeup_time = 0;
+        target->affinity_mask =
+            (NR_CPUS >= 64) ? ~0ULL : ((1UL << NR_CPUS) - 1);
+        target->last_hart = NR_CPUS;
 
         // Initialize stack
         init_pcb_stack(kernel_stack_top, user_stack_top, entry, target,
@@ -197,6 +202,8 @@ static void __init_syscall(void)
     syscall[SYSCALL_WAITPID]      = (long (*)())do_waitpid;
     syscall[SYSCALL_PS]           = (long (*)())do_process_show;
     syscall[SYSCALL_GETPID]       = (long (*)())do_getpid;
+    syscall[SYSCALL_SET_AFFINITY] = (long (*)())do_set_affinity;
+    syscall[SYSCALL_GET_AFFINITY] = (long (*)())do_get_affinity;
     syscall[SYSCALL_YIELD]        = (long (*)())do_scheduler;
     syscall[SYSCALL_WRITE]        = (long (*)())screen_write;
     syscall[SYSCALL_READCH]       = (long (*)())bios_getchar;

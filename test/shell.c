@@ -36,6 +36,71 @@
 
 #define INPUT_BUFFER_LEN 50
 
+static int parse_pid_arg(const char *arg, pid_t *pid_out)
+{
+    if (arg == NULL || *arg == '\0') {
+        return -1;
+    }
+
+    long value = 0;
+    for (size_t i = 0; arg[i] != '\0'; ++i) {
+        if (!isdigit((unsigned char)arg[i])) {
+            return -1;
+        }
+        value = value * 10 + (arg[i] - '0');
+    }
+
+    if (value <= 0) {
+        return -1;
+    }
+
+    *pid_out = (pid_t)value;
+    return 0;
+}
+
+static int parse_hex_mask(const char *arg, uint64_t *mask_out)
+{
+    if (arg == NULL) {
+        return -1;
+    }
+
+    const char *ptr = arg;
+    if (ptr[0] == '0' && (ptr[1] == 'x' || ptr[1] == 'X')) {
+        ptr += 2;
+    }
+
+    if (*ptr == '\0') {
+        return -1;
+    }
+
+    uint64_t value = 0;
+    while (*ptr != '\0') {
+        char ch = *ptr++;
+        int digit;
+        if (ch >= '0' && ch <= '9') {
+            digit = ch - '0';
+        } else if (ch >= 'a' && ch <= 'f') {
+            digit = ch - 'a' + 10;
+        } else if (ch >= 'A' && ch <= 'F') {
+            digit = ch - 'A' + 10;
+        } else {
+            return -1;
+        }
+
+        if (value > (UINT64_MAX >> 4)) {
+            return -1;
+        }
+        value = (value << 4) | (uint64_t)digit;
+    }
+
+    if (value == 0) {
+        return -1;
+    }
+
+    *mask_out = value;
+    return 0;
+}
+
 int main(void)
 {
     sys_move_cursor(0, SHELL_BEGIN);
@@ -148,21 +213,80 @@ int main(void)
             if (argc != 2) {
                 printf("Usage: kill <pid>\n");
             } else {
-                int valid = 1;
-                for (size_t i = 0; argv[1][i] != '\0'; ++i) {
-                    if (!isdigit((unsigned char)argv[1][i])) {
-                        valid = 0;
-                        break;
-                    }
-                }
-                if (!valid) {
+                pid_t pid;
+                if (parse_pid_arg(argv[1], &pid) != 0) {
                     printf("kill: invalid pid %s\n", argv[1]);
                 } else {
-                    pid_t pid = (pid_t)atoi(argv[1]);
-                    if (pid <= 0) {
-                        printf("kill: pid must be positive\n");
-                    } else if (sys_kill(pid) < 0) {
+                    if (sys_kill(pid) < 0) {
                         printf("kill: no such process %d\n", pid);
+                    }
+                }
+            }
+        } else if (strcmp(argv[0], "taskset") == 0) {
+            if (argc < 3) {
+                printf("Usage:\n");
+                printf("  taskset <mask> <program> [args...] [&]\n");
+                printf("  taskset -p <mask> <pid>\n");
+            } else if (strcmp(argv[1], "-p") == 0) {
+                if (argc != 4) {
+                    printf("Usage: taskset -p mask <pid>\n");
+                } else {
+                    uint64_t mask;
+                    pid_t target;
+                    if (parse_hex_mask(argv[2], &mask) != 0) {
+                        printf("taskset: invalid mask %s\n", argv[2]);
+                    } else if (parse_pid_arg(argv[3], &target) != 0) {
+                        printf("taskset: invalid pid %s\n", argv[3]);
+                    } else if (sys_setaffinity(target, mask) < 0) {
+                        printf("taskset: failed to set mask 0x%lx on pid %d\n",
+                               (unsigned long)mask, target);
+                    } else {
+                        printf("taskset: pid %d mask set to 0x%lx\n",
+                               target, (unsigned long)mask);
+                    }
+                }
+            } else {
+                uint64_t mask;
+                if (parse_hex_mask(argv[1], &mask) != 0) {
+                    printf("taskset: invalid mask %s\n", argv[1]);
+                } else {
+                    int background = 0;
+                    if (strcmp(argv[argc - 1], "&") == 0) {
+                        background = 1;
+                        argv[argc - 1] = NULL;
+                        argc--;
+                    }
+                    if (argc < 3) {
+                        printf("taskset: missing program name\n");
+                    } else {
+                        int child_argc = argc - 2;
+                        if (child_argc > INPUT_BUFFER_LEN) {
+                            printf("taskset: too many arguments\n");
+                        } else {
+                            char *child_argv[INPUT_BUFFER_LEN];
+                            for (int i = 0; i < child_argc; ++i) {
+                                child_argv[i] = argv[i + 2];
+                            }
+
+                            pid_t pid = sys_exec(argv[2], child_argc, child_argv);
+                            if (pid < 0) {
+                                printf("taskset: failed to run %s\n", argv[2]);
+                            } else if (sys_setaffinity(pid, mask) < 0) {
+                                printf("taskset: failed to set mask 0x%lx on pid %d\n",
+                                       (unsigned long)mask, pid);
+                                sys_kill(pid);
+                                if (!background) {
+                                    sys_waitpid(pid);
+                                }
+                            } else if (!background) {
+                                sys_waitpid(pid);
+                                printf("taskset: %s pid %d mask 0x%lx\n",
+                                       argv[2], pid, (unsigned long)mask);
+                            } else {
+                                printf("taskset: pid %d running in background with mask 0x%lx\n",
+                                       pid, (unsigned long)mask);
+                            }
+                        }
                     }
                 }
             }

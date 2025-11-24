@@ -33,6 +33,8 @@ void sys_exit(void);
 int  sys_kill(pid_t pid);
 int  sys_waitpid(pid_t pid);
 pid_t sys_getpid();
+int sys_setaffinity(pid_t pid, uint64_t mask);
+long sys_getaffinity(pid_t pid);
 
 
 /* TODO: [P3 task2] barrier */ 

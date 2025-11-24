@@ -130,6 +130,18 @@ pid_t sys_getpid()
                           IGNORE);
 }
 
+int sys_setaffinity(pid_t pid, uint64_t mask)
+{
+    return invoke_syscall(SYSCALL_SET_AFFINITY, pid, (long)mask,
+                          IGNORE, IGNORE, IGNORE);
+}
+
+long sys_getaffinity(pid_t pid)
+{
+    return invoke_syscall(SYSCALL_GET_AFFINITY, pid, IGNORE,
+                          IGNORE, IGNORE, IGNORE);
+}
+
 void sys_clear(void)
 {
     invoke_syscall(SYSCALL_CLEAR, IGNORE, IGNORE, IGNORE, IGNORE, IGNORE);
