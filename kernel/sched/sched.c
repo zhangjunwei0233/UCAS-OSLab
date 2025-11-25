@@ -271,6 +271,54 @@ pid_t do_exec(char *name, int argc, char *argv[])
     return new_task->pid;
 }
 
+pid_t do_thread_create(ptr_t entry_point, ptr_t arg)
+{
+    if (entry_point == 0) {
+        return -1;
+    }
+
+    pcb_t *new_task = __alloc_free_pcb();
+    if (new_task == NULL) {
+        return -1;
+    }
+
+    ptr_t kernel_stack_base = allocKernelPage(1);
+    ptr_t user_stack_base = allocUserPage(1);
+
+    if (kernel_stack_base == 0 || user_stack_base == 0) {
+        if (kernel_stack_base != 0) {
+            freeKernelPage(kernel_stack_base, 1);
+        }
+        if (user_stack_base != 0) {
+            freeUserPage(user_stack_base, 1);
+        }
+        memset(new_task, 0, sizeof(pcb_t));
+        return -1;
+    }
+
+    ptr_t kernel_stack_top = kernel_stack_base + PAGE_SIZE;
+    ptr_t user_stack_top = user_stack_base + PAGE_SIZE;
+
+    new_task->kernel_stack_base = kernel_stack_base;
+    new_task->user_stack_base = user_stack_base;
+    new_task->pid = process_id++;
+    new_task->status = TASK_READY;
+    new_task->cursor_x = 0;
+    new_task->cursor_y = 0;
+    new_task->wakeup_time = 0;
+    uint64_t mask = current_running->affinity_mask;
+    if (mask == 0) {
+        mask = __all_cpu_mask();
+    }
+    new_task->affinity_mask = mask;
+    new_task->last_hart = NR_CPUS;
+
+    init_pcb_stack(kernel_stack_top, user_stack_top, entry_point, new_task,
+                   (reg_t)arg, 0, 0, 0);
+    list_add_tail(&new_task->list, &ready_queue);
+    return new_task->pid;
+}
+
 void do_exit(void)
 {
     if (__is_idle_task(current_running)) {
@@ -404,6 +452,16 @@ long do_get_affinity(pid_t pid)
     }
 
     return (long)target->affinity_mask;
+}
+
+int do_thread_join(pid_t tid)
+{
+    return do_waitpid(tid);
+}
+
+void do_thread_exit(void)
+{
+    do_exit();
 }
 
 static pcb_t *__alloc_free_pcb(void)

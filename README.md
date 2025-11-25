@@ -100,5 +100,21 @@ when scheduling, only pick the READY tasks that can be run on the local core.
     - Extend test/shell.c to parse taskset commands:
         - taskset mask program [args…] [&]: run program via `sys_exec`, then immediately call `sys_setaffinity(pid, mask)` so the child quickly adopts the requested CPUs even if it briefly ran elsewhere.
         - taskset -p mask pid: direct mask update for an existing process.
- - [x] ps enhancements
+- [x] ps enhancements
     - Adjust do_process_show() to print each process’s allowed mask (hex) plus the hart it last ran on (or “-” if never scheduled).
+
+## Task 5: mailbox deadlock prevention
+
+mailbox send/recv operations can deadlock on SMP when two processes hold data from one mailbox while waiting to push into another.
+
+We first reproduced the stalemate to validate the failure, then split the blocking operations across lightweight threads so each context only waits on one mailbox at a time.
+
+### Tasks finished:
+
+- [x] Deadlock reproduction
+    - Added `mailbox_deadlock.c`, which pre-fills two unique mailboxes and spawns two workers that perform `recv` on one box then attempt to `send` a large payload to the other.
+- [x] Minimal thread API
+    - Added `sys_thread_create`, `sys_thread_join`, and `sys_thread_exit` plus kernel helpers (`do_thread_create`, etc.).
+- [x] Threaded mailbox fix
+    - Implemented `mailbox_threaded.c`, where each process spawns a producer thread (only `recv`) and a consumer thread (only `send`).
+    - Shared payload buffers are handed off via a simple flag protected with `sys_yield`, removing the “hold-and-wait” condition.

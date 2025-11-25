@@ -142,6 +142,24 @@ long sys_getaffinity(pid_t pid)
                           IGNORE, IGNORE, IGNORE);
 }
 
+pid_t sys_thread_create(void (*start_routine)(void *), void *arg)
+{
+    return invoke_syscall(SYSCALL_THREAD_CREATE, (long)start_routine,
+                          (long)arg, IGNORE, IGNORE, IGNORE);
+}
+
+int sys_thread_join(pid_t tid)
+{
+    return invoke_syscall(SYSCALL_THREAD_JOIN, tid, IGNORE,
+                          IGNORE, IGNORE, IGNORE);
+}
+
+void sys_thread_exit(void)
+{
+    invoke_syscall(SYSCALL_THREAD_EXIT, IGNORE, IGNORE,
+                   IGNORE, IGNORE, IGNORE);
+}
+
 void sys_clear(void)
 {
     invoke_syscall(SYSCALL_CLEAR, IGNORE, IGNORE, IGNORE, IGNORE, IGNORE);

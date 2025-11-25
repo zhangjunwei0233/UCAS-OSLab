@@ -35,6 +35,9 @@ int  sys_waitpid(pid_t pid);
 pid_t sys_getpid();
 int sys_setaffinity(pid_t pid, uint64_t mask);
 long sys_getaffinity(pid_t pid);
+pid_t sys_thread_create(void (*start_routine)(void *), void *arg);
+int sys_thread_join(pid_t tid);
+void sys_thread_exit(void);
 
 
 /* TODO: [P3 task2] barrier */ 
