@@ -12,10 +12,9 @@
 #include <os/mm.h>
 #include <os/time.h>
 #include <os/smp.h>
-#include <sys/syscall.h>
+#include <os/init.h>
 #include <screen.h>
 #include <printk.h>
-#include <assert.h>
 #include <type.h>
 #include <csr.h>
 
@@ -189,52 +188,6 @@ static void __setup_initial_tasks_pcb(void)
 /*
  *  init_syscall  -  register a syscall table
  */
-static void __init_syscall(void)
-{
-    // TODO: [p2-task3] initialize system call table.
-    syscall[SYSCALL_EXEC]         = (long (*)())do_exec;
-    syscall[SYSCALL_EXIT]         = (long (*)())do_exit;
-    syscall[SYSCALL_SLEEP]        = (long (*)())do_sleep;
-    syscall[SYSCALL_KILL]         = (long (*)())do_kill;
-    syscall[SYSCALL_WAITPID]      = (long (*)())do_waitpid;
-    syscall[SYSCALL_PS]           = (long (*)())do_process_show;
-    syscall[SYSCALL_GETPID]       = (long (*)())do_getpid;
-    syscall[SYSCALL_SET_AFFINITY] = (long (*)())do_set_affinity;
-    syscall[SYSCALL_GET_AFFINITY] = (long (*)())do_get_affinity;
-    syscall[SYSCALL_THREAD_CREATE]= (long (*)())do_thread_create;
-    syscall[SYSCALL_THREAD_JOIN]  = (long (*)())do_thread_join;
-    syscall[SYSCALL_THREAD_EXIT]  = (long (*)())do_thread_exit;
-    syscall[SYSCALL_YIELD]        = (long (*)())do_scheduler;
-    syscall[SYSCALL_WRITE]        = (long (*)())screen_write;
-    syscall[SYSCALL_READCH]       = (long (*)())bios_getchar;
-    syscall[SYSCALL_CURSOR]       = (long (*)())screen_move_cursor;
-    syscall[SYSCALL_REFLUSH]      = (long (*)())screen_reflush;
-    syscall[SYSCALL_CLEAR]        = (long (*)())screen_clear;
-    syscall[SYSCALL_GET_TIMEBASE] = (long (*)())get_time_base;
-    syscall[SYSCALL_GET_TICK]     = (long (*)())get_ticks;
-    syscall[SYSCALL_LOCK_INIT]    = (long (*)())do_mutex_lock_init;
-    syscall[SYSCALL_LOCK_ACQ]     = (long (*)())do_mutex_lock_acquire;
-    syscall[SYSCALL_LOCK_RELEASE] = (long (*)())do_mutex_lock_release;
-    syscall[SYSCALL_BARR_INIT]    = (long (*)())do_barrier_init;
-    syscall[SYSCALL_BARR_WAIT]    = (long (*)())do_barrier_wait;
-    syscall[SYSCALL_BARR_DESTROY] = (long (*)())do_barrier_destroy;
-    syscall[SYSCALL_COND_INIT]    = (long (*)())do_condition_init;
-    syscall[SYSCALL_COND_WAIT]    = (long (*)())do_condition_wait;
-    syscall[SYSCALL_COND_SIGNAL]  = (long (*)())do_condition_signal;
-    syscall[SYSCALL_COND_BROADCAST] = (long (*)())do_condition_broadcast;
-    syscall[SYSCALL_COND_DESTROY] = (long (*)())do_condition_destroy;
-    syscall[SYSCALL_SEMA_INIT]    = (long (*)())do_semaphore_init;
-    syscall[SYSCALL_SEMA_UP]      = (long (*)())do_semaphore_up;
-    syscall[SYSCALL_SEMA_DOWN]    = (long (*)())do_semaphore_down;
-    syscall[SYSCALL_SEMA_DESTROY] = (long (*)())do_semaphore_destroy;
-    syscall[SYSCALL_MBOX_OPEN]    = (long (*)())do_mbox_open;
-    syscall[SYSCALL_MBOX_CLOSE]   = (long (*)())do_mbox_close;
-    syscall[SYSCALL_MBOX_SEND]    = (long (*)())do_mbox_send;
-    syscall[SYSCALL_MBOX_RECV]    = (long (*)())do_mbox_recv;
-}
-
-/************************************************************/
-
 /*
  *  Activate cpu idle  -  Bind the running hart into its idle PCB
  *
@@ -279,28 +232,11 @@ static void __boot_core_init(uint64_t hart)
     // Read CPU frequency (｡•ᴗ-)_
     time_base = bios_read_fdt(TIMEBASE);
 
-    // Init lock mechanism o(´^｀)o
-    init_locks();
-    init_barriers();
-    init_conditions();
-    init_semaphores();
-    init_mbox();
-    printk("> [INIT] Lock mechanism initialization succeeded.\n");
-
-    // Init smp
-    smp_init();
-
-    // Init interrupt (^_^)
-    init_exception();
-    printk("> [INIT] Interrupt processing initialization succeeded.\n");
+    init_kernel_subsystems();
 
     // Init system call table (0_0)
-    __init_syscall();
+    init_syscall_table();
     printk("> [INIT] System call initialized successfully.\n");
-
-    // Init screen (QAQ)
-    init_screen();
-    printk("> [INIT] SCREEN initialization succeeded.\n");
 }
 
 static void __secondary_core_init(uint64_t hart)

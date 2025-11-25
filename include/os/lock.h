@@ -31,8 +31,6 @@
 #include <os/list.h>
 #include <type.h>
 
-struct pcb;
-
 #define LOCK_NUM 16
 
 typedef enum {
@@ -63,9 +61,6 @@ int do_mutex_lock_init(int key);
 void do_mutex_lock_acquire(int mlock_idx);
 void do_mutex_lock_release(int mlock_idx);
 void do_mutex_release_owner(pid_t owner);
-int lock_detach_blocked_task(struct pcb *task);
-void lock_release_dead_owner(struct pcb *task);
-
 /************************************************************/
 typedef struct barrier
 {

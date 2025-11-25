@@ -1,19 +1,18 @@
-#include <atomic.h>
+#include <os/kernel.h>
 #include <os/sched.h>
 #include <os/smp.h>
-#include <os/lock.h>
-#include <os/kernel.h>
 #include <printk.h>
 
-static spin_lock_t kernel_lock;
+#include "smp_internal.h"
+
 static volatile int cpu_online[NR_CPUS];
 
-void smp_init()
+void smp_init(void)
 {
-    spin_lock_init(&kernel_lock);
+    smp_bkl_init();
 }
 
-void wakeup_other_hart()
+void wakeup_other_hart(void)
 {
     printk("> [SMP] Hart 0 started.\n");
     unsigned long mask = 0;
@@ -43,16 +42,6 @@ void wakeup_other_hart()
         }
         printk("> [SMP] Hart %lu started.\n", (unsigned long)hart);
     }
-}
-
-void lock_kernel()
-{
-    spin_lock_acquire(&kernel_lock);
-}
-
-void unlock_kernel()
-{
-    spin_lock_release(&kernel_lock);
 }
 
 void smp_mark_online(uint64_t hart)
