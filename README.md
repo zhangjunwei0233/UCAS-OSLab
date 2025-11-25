@@ -1,7 +1,7 @@
 # Project 3 Walkthrough
 
 
-## Simple Shell
+## Task 1: Simple Shell
 
 
 Shell is a user program that allows interactive Process managing and execution.
@@ -21,7 +21,15 @@ shell receives user cmds and parse it into `name`, `argc` and `argv` can calls t
 - [x] Completed shell user program in `test/shell.c`
 - [x] Keep track of process resource usage (stack mem & mutex lock) and auto release on kill.
 
-## barrier, condition variable and mailbox
+## Task 2: barrier, condition variable and mailbox
+
+condition variables and semaphores are **synchronization primitives** for multi-process cooperation
+
+barrier is built upon them. It acts like a checkpoint that only allow a process to continue execution when
+a certain number of process has reached this checkpoint.
+
+mailbox is a typical IPC mechanism that simplifies the concept of msg sequence. It is built upon
+synchronization primitives, following standard implementation of a **monitor**.
 
 
 ### Tasks finished:
@@ -29,7 +37,22 @@ shell receives user cmds and parse it into `name`, `argc` and `argv` can calls t
 - [x] Added barrier implementation in `lock.h` and `lock.c`
 - [x] Added condition variable implementation in `lock.h` and `lock.c`
 
-## multi-core support
+## Task 3: multi-core support
+
+Each core acks like a worker to execute processes. It is important to understand what resources belong
+to the process and what belong to the cores executing the process.
+
+A core can be seen as a set of regfile, so it doesn't need to carry any resources. The stack, locks,
+files and saved contexts all belongs to the process/thread(uniformly called task). Since a task can
+only be executed by one core at a time, so we only need to maintain **one** copy of these resources,
+stored in PCB block.
+
+The only special resource that belongs to the core it the `current_running` pcb pointer. It is stored
+in each core's `tp` pointer respectively.
+
+Meanwhile, the analysis above is based on the fact that one process can only be executed by one core
+at a time, but idle process needs special attention. As multiple cores can execute the idle process
+at the same time, it is necessary to init a per-core idle process that possess their own stack and contexts.
 
 
 ### Tasks finished:
@@ -56,6 +79,10 @@ shell receives user cmds and parse it into `name`, `argc` and `argv` can calls t
     - `setup_exception()` enables SIE_SSIE along with SIE_STIE.
 
 ## Task 4: taskset command
+
+This task is relatively easy, we only need to keep track of the affinity mask and last hart in the PCB.
+
+when scheduling, only pick the READY tasks that can be run on the local core.
 
 ### Tasks finished:
 

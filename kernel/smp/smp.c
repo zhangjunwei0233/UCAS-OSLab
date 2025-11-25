@@ -3,6 +3,7 @@
 #include <os/smp.h>
 #include <os/lock.h>
 #include <os/kernel.h>
+#include <printk.h>
 
 static spin_lock_t kernel_lock;
 static volatile int cpu_online[NR_CPUS];
@@ -14,6 +15,7 @@ void smp_init()
 
 void wakeup_other_hart()
 {
+    printk("> [SMP] Hart 0 started.\n");
     unsigned long mask = 0;
     uint64_t self = get_current_cpu_id();
 
@@ -39,6 +41,7 @@ void wakeup_other_hart()
         while (!cpu_online[hart]) {
             ;
         }
+        printk("> [SMP] Hart %lu started.\n", (unsigned long)hart);
     }
 }
 

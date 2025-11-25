@@ -55,9 +55,6 @@ static void __init_jmptab(void)
     jmptab[MUTEX_INIT]      = (long (*)())do_mutex_lock_init;
     jmptab[MUTEX_ACQ]       = (long (*)())do_mutex_lock_acquire;
     jmptab[MUTEX_RELEASE]   = (long (*)())do_mutex_lock_release;
-
-    // TODO: [p2-task1] (S-core) initialize system call table.
-
 }
 
 /*
@@ -329,7 +326,6 @@ int main(void)
 
     // Mark current core as online
     smp_mark_online(hart);
-    printk("> [SMP] Hart %lu started.\n", (unsigned long)hart);
 
     if (hart == 0) {
         // Wake the rest of the harts once global init is complete.
