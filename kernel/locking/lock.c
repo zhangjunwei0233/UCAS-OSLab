@@ -10,6 +10,214 @@ condition_t conditions[CONDITION_NUM];
 semaphore_t semaphores[SEMAPHORE_NUM];
 mailbox_t mboxes[MBOX_NUM];
 
+static void __mbox_wake_waiter(list_head *queue);
+
+typedef struct lock_holder_entry
+{
+    pcb_t *task;
+    int count;
+} lock_holder_entry_t;
+
+static lock_holder_entry_t sema_holders[SEMAPHORE_NUM][NUM_MAX_TASK];
+static lock_holder_entry_t mbox_refs[MBOX_NUM][NUM_MAX_TASK];
+
+static lock_holder_entry_t *__holder_find(lock_holder_entry_t *table,
+                                          pcb_t *task, int length)
+{
+    if (task == NULL) {
+        return NULL;
+    }
+    for (int i = 0; i < length; ++i) {
+        if (table[i].task == task) {
+            return &table[i];
+        }
+    }
+    return NULL;
+}
+
+static lock_holder_entry_t *__holder_alloc(lock_holder_entry_t *table,
+                                           int length)
+{
+    for (int i = 0; i < length; ++i) {
+        if (table[i].task == NULL || table[i].count == 0) {
+            table[i].task = NULL;
+            table[i].count = 0;
+            return &table[i];
+        }
+    }
+    return NULL;
+}
+
+static void __holder_reset_row(lock_holder_entry_t *table, int length)
+{
+    for (int i = 0; i < length; ++i) {
+        table[i].task = NULL;
+        table[i].count = 0;
+    }
+}
+
+static void __semaphore_track_down(int idx, pcb_t *task)
+{
+    if (idx < 0 || idx >= SEMAPHORE_NUM || task == NULL) {
+        return;
+    }
+    lock_holder_entry_t *table = sema_holders[idx];
+    lock_holder_entry_t *slot =
+        __holder_find(table, task, NUM_MAX_TASK);
+    if (slot == NULL) {
+        slot = __holder_alloc(table, NUM_MAX_TASK);
+    }
+    if (slot == NULL) {
+        return;
+    }
+    slot->task = task;
+    slot->count++;
+}
+
+static void __semaphore_track_up(int idx, pcb_t *task)
+{
+    if (idx < 0 || idx >= SEMAPHORE_NUM || task == NULL) {
+        return;
+    }
+    lock_holder_entry_t *slot =
+        __holder_find(sema_holders[idx], task, NUM_MAX_TASK);
+    if (slot == NULL || slot->count == 0) {
+        return;
+    }
+    slot->count--;
+    if (slot->count == 0) {
+        slot->task = NULL;
+    }
+}
+
+static void __semaphore_release_task(int idx, pcb_t *task)
+{
+    if (idx < 0 || idx >= SEMAPHORE_NUM || task == NULL) {
+        return;
+    }
+    lock_holder_entry_t *slot =
+        __holder_find(sema_holders[idx], task, NUM_MAX_TASK);
+    if (slot == NULL || slot->count == 0) {
+        return;
+    }
+
+    semaphore_t *sema = &semaphores[idx];
+    if (sema->key == -1 || sema->count < 0) {
+        slot->task = NULL;
+        slot->count = 0;
+        return;
+    }
+
+    int release_times = slot->count;
+    slot->task = NULL;
+    slot->count = 0;
+    for (int i = 0; i < release_times; ++i) {
+        sema->count++;
+        if (!list_empty(&sema->wait_queue)) {
+            list_node_t *node = sema->wait_queue.next;
+            do_unblock(node);
+        }
+    }
+}
+
+static void __mbox_track_open(int idx, pcb_t *task)
+{
+    if (idx < 0 || idx >= MBOX_NUM || task == NULL) {
+        return;
+    }
+    lock_holder_entry_t *table = mbox_refs[idx];
+    lock_holder_entry_t *slot =
+        __holder_find(table, task, NUM_MAX_TASK);
+    if (slot == NULL) {
+        slot = __holder_alloc(table, NUM_MAX_TASK);
+    }
+    if (slot == NULL) {
+        return;
+    }
+    slot->task = task;
+    slot->count++;
+}
+
+static int __mbox_track_close(int idx, pcb_t *task, int refs)
+{
+    if (idx < 0 || idx >= MBOX_NUM || task == NULL) {
+        return 0;
+    }
+    lock_holder_entry_t *slot =
+        __holder_find(mbox_refs[idx], task, NUM_MAX_TASK);
+    if (slot == NULL || slot->count == 0) {
+        return 0;
+    }
+    if (refs <= 0 || refs > slot->count) {
+        refs = slot->count;
+    }
+    slot->count -= refs;
+    if (slot->count == 0) {
+        slot->task = NULL;
+    }
+    return refs;
+}
+
+static void __mbox_reset_mailbox(int idx)
+{
+    if (idx < 0 || idx >= MBOX_NUM) {
+        return;
+    }
+    mailbox_t *mb = &mboxes[idx];
+    mb->name[0] = '\0';
+    mb->valid = 0;
+    mb->ref_count = 0;
+    mb->head = 0;
+    mb->tail = 0;
+    mb->data_count = 0;
+    while (!list_empty(&mb->send_queue)) {
+        __mbox_wake_waiter(&mb->send_queue);
+    }
+    while (!list_empty(&mb->recv_queue)) {
+        __mbox_wake_waiter(&mb->recv_queue);
+    }
+    list_init(&mb->send_queue);
+    list_init(&mb->recv_queue);
+    __holder_reset_row(mbox_refs[idx], NUM_MAX_TASK);
+}
+
+static void __mbox_apply_ref_drop(int idx, int refs)
+{
+    if (idx < 0 || idx >= MBOX_NUM || refs <= 0) {
+        return;
+    }
+
+    mailbox_t *mb = &mboxes[idx];
+    if (!mb->valid) {
+        return;
+    }
+
+    if (refs >= mb->ref_count) {
+        __mbox_reset_mailbox(idx);
+        return;
+    }
+
+    mb->ref_count -= refs;
+}
+
+static void __mbox_release_task(pcb_t *task)
+{
+    if (task == NULL) {
+        return;
+    }
+    for (int i = 0; i < MBOX_NUM; ++i) {
+        lock_holder_entry_t *slot =
+            __holder_find(mbox_refs[i], task, NUM_MAX_TASK);
+        if (slot == NULL || slot->count == 0) {
+            continue;
+        }
+        int refs = slot->count;
+        slot->count = 0;
+        slot->task = NULL;
+        __mbox_apply_ref_drop(i, refs);
+    }
+}
+
 void init_locks(void)
 {
     for (int i = 0; i < LOCK_NUM; ++i) {
@@ -335,6 +543,7 @@ void init_semaphores(void)
         list_init(&semaphores[i].wait_queue);
         semaphores[i].key = -1;
         semaphores[i].count = -1;
+        __holder_reset_row(sema_holders[i], NUM_MAX_TASK);
     }
 }
 
@@ -381,6 +590,7 @@ void do_semaphore_down(int sema_idx)
 
         if (sema->count > 0) {
             sema->count--;
+            __semaphore_track_down(sema_idx, current_running);
             return;
         }
 
@@ -402,6 +612,7 @@ void do_semaphore_up(int sema_idx)
     }
 
     sema->count++;
+    __semaphore_track_up(sema_idx, current_running);
     if (!list_empty(&sema->wait_queue)) {
         list_node_t *node = sema->wait_queue.next;
         do_unblock(node);
@@ -428,6 +639,7 @@ void do_semaphore_destroy(int sema_idx)
 
     sema->count = -1;
     sema->key = -1;
+    __holder_reset_row(sema_holders[sema_idx], NUM_MAX_TASK);
 }
 
 /************************************************************/
@@ -457,6 +669,7 @@ void init_mbox(void)
         mb->tail = 0;
         mb->data_count = 0;
         mb->name[0] = '\0';
+        __holder_reset_row(mbox_refs[i], NUM_MAX_TASK);
     }
 }
 
@@ -473,6 +686,7 @@ int do_mbox_open(char *name)
         mailbox_t *mb = &mboxes[i];
         if (mb->valid && strcmp(mb->name, name) == 0) {
             mb->ref_count++;
+            __mbox_track_open(i, current_running);
             return i;
         }
         if (!mb->valid && empty_idx == -1) {
@@ -494,6 +708,7 @@ int do_mbox_open(char *name)
     mb->data_count = 0;
     strncpy(mb->name, name, MAX_MBOX_LENGTH - 1);
     mb->name[MAX_MBOX_LENGTH - 1] = '\0';
+    __mbox_track_open(empty_idx, current_running);
     return empty_idx;
 }
 
@@ -509,24 +724,11 @@ void do_mbox_close(int mbox_idx)
         return;
     }
 
-    mb->ref_count--;
-    if (mb->ref_count > 0) {
+    int removed = __mbox_track_close(mbox_idx, current_running, 1);
+    if (removed <= 0) {
         return;
     }
-
-    // If this is the last client, reset mbox
-    mb->name[0] = '\0';
-    mb->valid = 0;
-    mb->head = 0;
-    mb->tail = 0;
-    mb->data_count = 0;
-
-    while (!list_empty(&mb->send_queue)) {
-        __mbox_wake_waiter(&mb->send_queue);
-    }
-    while (!list_empty(&mb->recv_queue)) {
-        __mbox_wake_waiter(&mb->recv_queue);
-    }
+    __mbox_apply_ref_drop(mbox_idx, removed);
 }
 
 int do_mbox_send(int mbox_idx, void *msg, int msg_length)
@@ -607,4 +809,135 @@ int do_mbox_recv(int mbox_idx, void *msg, int msg_length)
         __mbox_wake_waiter(&mb->send_queue);
         return blocked;
     }
+}
+
+static int __remove_from_queue(list_head *queue, pcb_t *task)
+{
+    if (queue == NULL || task == NULL) {
+        return 0;
+    }
+    list_node_t *iter = queue->next;
+    while (iter != queue) {
+        if (iter == &task->list) {
+            list_del(iter);
+            return 1;
+        }
+        iter = iter->next;
+    }
+    return 0;
+}
+
+static int __detach_from_mutex(pcb_t *task)
+{
+    for (int i = 0; i < LOCK_NUM; ++i) {
+        mutex_lock_t *mlock = &mlocks[i];
+        if (mlock->key == -1) {
+            continue;
+        }
+        if (__remove_from_queue(&mlock->block_queue, task)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int __detach_from_barrier(pcb_t *task)
+{
+    for (int i = 0; i < BARRIER_NUM; ++i) {
+        barrier_t *bar = &barriers[i];
+        if (bar->key == -1 || bar->goal <= 0) {
+            continue;
+        }
+        if (__remove_from_queue(&bar->wait_queue, task)) {
+            if (bar->arrived > 0) {
+                bar->arrived--;
+            }
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int __detach_from_condition(pcb_t *task)
+{
+    for (int i = 0; i < CONDITION_NUM; ++i) {
+        condition_t *cond = &conditions[i];
+        if (cond->key == -1) {
+            continue;
+        }
+        if (__remove_from_queue(&cond->wait_queue, task)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int __detach_from_semaphore(pcb_t *task)
+{
+    for (int i = 0; i < SEMAPHORE_NUM; ++i) {
+        semaphore_t *sema = &semaphores[i];
+        if (sema->key == -1 || sema->count < 0) {
+            continue;
+        }
+        if (__remove_from_queue(&sema->wait_queue, task)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int __detach_from_mbox_queue(pcb_t *task, int is_send)
+{
+    for (int i = 0; i < MBOX_NUM; ++i) {
+        mailbox_t *mb = &mboxes[i];
+        if (!mb->valid) {
+            continue;
+        }
+        list_head *queue = is_send ? &mb->send_queue : &mb->recv_queue;
+        if (__remove_from_queue(queue, task)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int lock_detach_blocked_task(pcb_t *task)
+{
+    if (task == NULL) {
+        return 0;
+    }
+    if (__detach_from_mutex(task)) {
+        return 1;
+    }
+    if (__detach_from_barrier(task)) {
+        return 1;
+    }
+    if (__detach_from_condition(task)) {
+        return 1;
+    }
+    if (__detach_from_semaphore(task)) {
+        return 1;
+    }
+    if (__detach_from_mbox_queue(task, 1)) {
+        return 1;
+    }
+    if (__detach_from_mbox_queue(task, 0)) {
+        return 1;
+    }
+    return 0;
+}
+
+void lock_release_dead_owner(pcb_t *task)
+{
+    if (task == NULL || task->pid <= 0) {
+        return;
+    }
+
+    do_mutex_release_owner(task->pid);
+
+    for (int i = 0; i < SEMAPHORE_NUM; ++i) {
+        __semaphore_release_task(i, task);
+    }
+
+    __mbox_release_task(task);
 }

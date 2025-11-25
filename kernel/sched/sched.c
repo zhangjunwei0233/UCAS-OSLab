@@ -342,6 +342,7 @@ int do_kill(pid_t pid)
 
     // If a blocked task gets killed, insert it to ready_queue first
     if (target->status == TASK_BLOCKED) {
+        lock_detach_blocked_task(target);
         list_del(&target->list);
         list_add_tail(&target->list, &ready_queue);
     }
@@ -528,7 +529,7 @@ static void __terminate_task(pcb_t *task)
     }
 
     task->status = TASK_EXITED;
-    do_mutex_release_owner(task->pid);
+    lock_release_dead_owner(task);
     __release_task_stack(task);
     __release_waiters(task);
 }
