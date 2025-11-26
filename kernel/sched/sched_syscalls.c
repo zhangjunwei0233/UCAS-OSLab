@@ -46,8 +46,6 @@ static ptr_t setup_user_stack(ptr_t user_stack_top, int argc, char *argv[],
         argv_user[i] = sp;
     }
 
-    sp = ROUNDDOWN(sp, 16);
-
     sp -= sizeof(reg_t);
     *(reg_t *)sp = 0;
     for (int i = argc - 1; i >= 0; --i) {
@@ -57,6 +55,9 @@ static ptr_t setup_user_stack(ptr_t user_stack_top, int argc, char *argv[],
 
     *out_a0 = argc;
     *out_a1 = sp;
+
+    sp = ROUNDDOWN(sp, 16);
+
     return sp;
 }
 

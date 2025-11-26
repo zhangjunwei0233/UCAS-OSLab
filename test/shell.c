@@ -114,7 +114,12 @@ int main(void)
         int ch;
         // [P3-task1]: call syscall to read UART port
         printf("> root@UCAS_OS: ");
-        while((ch = sys_getchar())) {
+        while(1) {
+            ch = sys_getchar();
+            if (ch == -1) {
+              sys_yield();
+            }
+
             if (len == INPUT_BUFFER_LEN) {
                 printf("\nError: exceeded max input len!\n");
                 break;
