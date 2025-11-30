@@ -1,3 +1,7 @@
 .vscode
 build
+.cache
 *.txt
+*.json
+*.md
+!README.md
