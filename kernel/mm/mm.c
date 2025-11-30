@@ -1,70 +1,59 @@
 #include <os/mm.h>
 
+// NOTE: A/C-core
 static ptr_t kernMemCurr = FREEMEM_KERNEL;
-static ptr_t userMemCurr = FREEMEM_USER;
 
-#define RECYCLED_LIMIT 64
-static ptr_t recycled_kernel[RECYCLED_LIMIT];
-static int recycled_kernel_top = -1;
-static ptr_t recycled_user[RECYCLED_LIMIT];
-static int recycled_user_top = -1;
-
-static ptr_t take_recycled(ptr_t *stack, int *top, int numPage)
+ptr_t allocPage(int numPage)
 {
-    if (numPage == 1 && *top >= 0) {
-        return stack[(*top)--];
-    }
-    return 0;
-}
-
-static void recycle_page(ptr_t *stack, int *top, ptr_t base, int numPage)
-{
-    if (base == 0 || numPage != 1) {
-        return;
-    }
-    if (*top + 1 < RECYCLED_LIMIT) {
-        stack[++(*top)] = base;
-    }
-}
-
-ptr_t allocKernelPage(int numPage)
-{
-    if (numPage == 1) {
-        ptr_t reused = take_recycled(recycled_kernel, &recycled_kernel_top,
-                                     numPage);
-        if (reused != 0) {
-            return reused;
-        }
-    }
-
     // align PAGE_SIZE
     ptr_t ret = ROUND(kernMemCurr, PAGE_SIZE);
     kernMemCurr = ret + numPage * PAGE_SIZE;
     return ret;
 }
 
-ptr_t allocUserPage(int numPage)
+// NOTE: Only need for S-core to alloc 2MB large page
+#ifdef S_CORE
+static ptr_t largePageMemCurr = LARGE_PAGE_FREEMEM;
+ptr_t allocLargePage(int numPage)
 {
-    if (numPage == 1) {
-        ptr_t reused = take_recycled(recycled_user, &recycled_user_top,
-                                     numPage);
-        if (reused != 0) {
-            return reused;
-        }
-    }
+    // align LARGE_PAGE_SIZE
+    ptr_t ret = ROUND(largePageMemCurr, LARGE_PAGE_SIZE);
+    largePageMemCurr = ret + numPage * LARGE_PAGE_SIZE;
+    return ret;    
+}
+#endif
 
-    // align PAGE_SIZE
-    ptr_t ret = ROUND(userMemCurr, PAGE_SIZE);
-    userMemCurr = ret + numPage * PAGE_SIZE;
-    return ret;
+void freePage(ptr_t baseAddr)
+{
+    // TODO [P4-task1] (design you 'freePage' here if you need):
 }
 
-void freeKernelPage(ptr_t base, int numPage)
+void *kmalloc(size_t size)
 {
-    recycle_page(recycled_kernel, &recycled_kernel_top, base, numPage);
+    // TODO [P4-task1] (design you 'kmalloc' here if you need):
 }
 
-void freeUserPage(ptr_t base, int numPage)
+
+/* this is used for mapping kernel virtual address into user page table */
+void share_pgtable(uintptr_t dest_pgdir, uintptr_t src_pgdir)
 {
-    recycle_page(recycled_user, &recycled_user_top, base, numPage);
+    // TODO [P4-task1] share_pgtable:
+}
+
+/* allocate physical page for `va`, mapping it into `pgdir`,
+   return the kernel virtual address for the page
+   */
+uintptr_t alloc_page_helper(uintptr_t va, uintptr_t pgdir)
+{
+    // TODO [P4-task1] alloc_page_helper:
+}
+
+uintptr_t shm_page_get(int key)
+{
+    // TODO [P4-task4] shm_page_get:
+}
+
+void shm_page_dt(uintptr_t addr)
+{
+    // TODO [P4-task4] shm_page_dt:
 }

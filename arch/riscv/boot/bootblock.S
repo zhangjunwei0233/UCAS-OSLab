@@ -68,7 +68,7 @@ wait_for_wakeup:
 	/************************************************************/
 // while(1) --> stop here
 stop:
-j stop
+	j stop
 	nop
 
 .data

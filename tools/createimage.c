@@ -11,10 +11,13 @@
 #define IMAGE_FILE "./image"
 #define ARGS "[--extended] [--vm] <bootblock> <executable-file> ..."
 
-#define APP_INFO_OFFSET_LOC BOOT_INFO_APPINFO_OFFSET_OFFSET
-#define APP_INFO_SIZE_LOC   BOOT_INFO_APPINFO_SIZE_OFFSET
-#define OS_SIZE_LOC         BOOT_INFO_OS_SIZE_OFFSET
-#define TASK_NUM_LOC        BOOT_INFO_TASKNUM_OFFSET
+#define SECTOR_SIZE 512
+#define BOOT_LOADER_SIG_OFFSET 0x1fe
+#define OS_SIZE_LOC (BOOT_LOADER_SIG_OFFSET - 2)
+#define BOOT_LOADER_SIG_1 0x55
+#define BOOT_LOADER_SIG_2 0xaa
+
+#define NBYTES2SEC(nbytes) (((nbytes) / SECTOR_SIZE) + ((nbytes) % SECTOR_SIZE != 0))
 
 static task_info_t taskinfo[TASK_MAXNUM];
 
