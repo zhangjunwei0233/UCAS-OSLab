@@ -86,15 +86,15 @@ pid_t do_exec(char *name, int argc, char *argv[])
         return -1;
     }
 
-    ptr_t kernel_stack_base = allocKernelPage(1);
-    ptr_t user_stack_base = allocUserPage(1);
+    ptr_t kernel_stack_base = allocPage(1);
+    ptr_t user_stack_base = allocPage(1);
 
     if (kernel_stack_base == 0 || user_stack_base == 0) {
         if (kernel_stack_base != 0) {
-            freeKernelPage(kernel_stack_base, 1);
+            freePage(kernel_stack_base);
         }
         if (user_stack_base != 0) {
-            freeUserPage(user_stack_base, 1);
+            freePage(user_stack_base);
         }
         memset(new_task, 0, sizeof(pcb_t));
         return -1;
@@ -144,15 +144,15 @@ pid_t do_thread_create(ptr_t entry_point, ptr_t arg)
         return -1;
     }
 
-    ptr_t kernel_stack_base = allocKernelPage(1);
-    ptr_t user_stack_base = allocUserPage(1);
+    ptr_t kernel_stack_base = allocPage(1);
+    ptr_t user_stack_base = allocPage(1);
 
     if (kernel_stack_base == 0 || user_stack_base == 0) {
         if (kernel_stack_base != 0) {
-            freeKernelPage(kernel_stack_base, 1);
+            freePage(kernel_stack_base);
         }
         if (user_stack_base != 0) {
-            freeUserPage(user_stack_base, 1);
+            freePage(user_stack_base);
         }
         memset(new_task, 0, sizeof(pcb_t));
         return -1;

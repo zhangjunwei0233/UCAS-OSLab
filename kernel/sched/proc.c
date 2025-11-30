@@ -112,11 +112,11 @@ void sched_release_task_stack(pcb_t *task)
         return;
     }
     if (task->kernel_stack_base != 0) {
-        freeKernelPage(task->kernel_stack_base, 1);
+        freePage(task->kernel_stack_base);
         task->kernel_stack_base = 0;
     }
     if (task->user_stack_base != 0) {
-        freeUserPage(task->user_stack_base, 1);
+        freePage(task->user_stack_base);
         task->user_stack_base = 0;
     }
 }

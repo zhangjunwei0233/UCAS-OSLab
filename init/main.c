@@ -157,8 +157,8 @@ static void __setup_initial_tasks_pcb(void)
         memset(target, 0, sizeof(pcb_t));
 
         // Allocate stack memory
-        ptr_t kernel_stack_base = allocKernelPage(1);
-        ptr_t user_stack_base = allocUserPage(1);
+        ptr_t kernel_stack_base = allocPage(1);
+        ptr_t user_stack_base = allocPage(1);
         ptr_t kernel_stack_top = kernel_stack_base + PAGE_SIZE;
         ptr_t user_stack_top = user_stack_base + PAGE_SIZE;
         target->kernel_stack_base = kernel_stack_base;

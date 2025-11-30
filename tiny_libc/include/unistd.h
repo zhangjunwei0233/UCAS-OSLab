@@ -53,6 +53,12 @@ void sys_condition_signal(int cond_idx);
 void sys_condition_broadcast(int cond_idx);
 void sys_condition_destroy(int cond_idx);
 
+/* TODO: [P3 task2] semaphore */ 
+int sys_semaphore_init(int key, int init);
+void sys_semaphore_up(int sema_idx);
+void sys_semaphore_down(int sema_idx);
+void sys_semaphore_destroy(int sema_idx);
+
 /* TODO: [P3 task2] mailbox */ 
 int sys_mbox_open(char * name);
 void sys_mbox_close(int mbox_id);
