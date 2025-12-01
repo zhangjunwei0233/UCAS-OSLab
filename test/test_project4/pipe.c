@@ -35,7 +35,7 @@ static int pipe_self_test(void)
 
 	const char *msg = "hello-from-pipe-self";
 	memset(src, 0xab, PAGE);
-	memcpy(src, msg, strlen(msg) + 1);
+	memcpy((uint8_t *)src, (const uint8_t *)msg, strlen(msg) + 1);
 
 	long given = sys_pipe_give_pages(pipe_id, src, PAGE);
 	if (given != PAGE)
@@ -77,7 +77,7 @@ static int pipe_sender(void)
 
 	memset(src, 0xcd, PAGE);
 	const char *msg = "hello-from-sender";
-	memcpy(src, msg, strlen(msg) + 1);
+	memcpy((uint8_t *)src, (const uint8_t *)msg, strlen(msg) + 1);
 
 	long ret = sys_pipe_give_pages(pipe_id, src, PAGE);
 	sys_move_cursor(0, PIPE_SEND_LINE);
@@ -137,7 +137,7 @@ int main(int argc, char *argv[])
 	if (receiver == 0)
 	{
 		printf("pipe: failed to start receiver\n");
-		return;
+		return -1;
 	}
 
 	sys_sleep(1);
@@ -147,7 +147,7 @@ int main(int argc, char *argv[])
 	{
 		printf("pipe: failed to start sender\n");
 		sys_kill(receiver);
-		return;
+		return -1;
 	}
 
 	sys_waitpid(receiver);
