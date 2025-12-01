@@ -1,3 +1,4 @@
+#include "pgtable.h"
 #include <common.h>
 #include <asm.h>
 #include <asm/regs.h>
@@ -134,57 +135,6 @@ static void __setup_idle_pcbs(void)
     }
 }
 
-static void __setup_initial_tasks_pcb(void)
-{
-    /* [p2-task1] load needed tasks and init their corresponding PCB */
-    process_id = 1; // User Process starts from 1
-    list_init(&ready_queue);
-    list_init(&sleep_queue);
-
-
-    // Initialize each task's PCB
-    const char needed_tasks[][16] = {"shell"};
-    int needed_tasks_num = 1;
-
-    for (int i = 0; i < needed_tasks_num; ++i) {
-        ptr_t entry = load_task_img(needed_tasks[i]);
-        if (entry == 0) {
-            // Skip invalid task entries
-            continue;
-        }
-
-        pcb_t *target = &pcb[i];
-        memset(target, 0, sizeof(pcb_t));
-
-        // Allocate stack memory
-        ptr_t kernel_stack_base = allocPage(1);
-        ptr_t user_stack_base = allocPage(1);
-        ptr_t kernel_stack_top = kernel_stack_base + PAGE_SIZE;
-        ptr_t user_stack_top = user_stack_base + PAGE_SIZE;
-        target->kernel_stack_base = kernel_stack_base;
-        target->user_stack_base = user_stack_base;
-
-        // Initialize other parameters
-        list_init(&target->list);
-        list_init(&target->wait_list);
-        target->pid = process_id++;
-        target->status = TASK_READY;
-        target->cursor_x = 0;
-        target->cursor_y = 0;
-        target->wakeup_time = 0;
-        target->affinity_mask =
-            (NR_CPUS >= 64) ? ~0ULL : ((1UL << NR_CPUS) - 1);
-        target->last_hart = NR_CPUS;
-
-        // Initialize stack
-        init_pcb_stack(kernel_stack_top, user_stack_top, entry, target,
-                       0, 0, 0, 0);
-
-        // Append to Ready-Queue
-        list_add_tail(&target->list, &ready_queue);
-    }
-}
-
 /*
  *  init_syscall  -  register a syscall table
  */
@@ -226,7 +176,6 @@ static void __boot_core_init(uint64_t hart)
     // Init Process Control Blocks |•'-'•) ✧
     __setup_idle_pcbs();
     __bind_cpu_idle(0);
-    __setup_initial_tasks_pcb();
     printk("> [INIT] PCB initialization succeeded.\n");
 
     // Read CPU frequency (｡•ᴗ-)_
@@ -237,6 +186,9 @@ static void __boot_core_init(uint64_t hart)
     // Init system call table (0_0)
     init_syscall_table();
     printk("> [INIT] System call initialized successfully.\n");
+
+    // Start shell process
+    // do_exec("shell", 0, NULL);
 }
 
 static void __secondary_core_init(uint64_t hart)
@@ -244,6 +196,20 @@ static void __secondary_core_init(uint64_t hart)
     // Bind core to its idle process
     __bind_cpu_idle(hart);
 }
+
+/************************************************************/
+
+/*
+ * Once a CPU core calls this function,
+ * it will stop executing!
+ */
+static void kernel_brake(void)
+{
+    disable_interrupt();
+    while (1)
+        __asm__ volatile("wfi");
+}
+
 /************************************************************/
 
 int main(void)
@@ -269,7 +235,26 @@ int main(void)
     if (hart == 0) {
         // Wake the rest of the harts once global init is complete.
         wakeup_other_hart();
+
+        // [p4-task1] Release temp map
+        PTE *pgdir = (PTE *)pa2kva(PGDIR_PA);
+        unmap_large_page_range(pgdir, 0x50000000lu, 0x51000000lu);
     }
+    /*
+     * Just start kernel with VM and print this string
+     * in the first part of task 1 of project 4.
+     * NOTE: if you use SMP, then every CPU core should call
+     *  `kernel_brake()` to stop executing!
+     */
+    if (hart == 0) {
+        screen_move_cursor(0, 10);
+    } else {
+        screen_move_cursor(0, 11);
+    }
+    printk("> [INIT] CPU #%u has entered kernel with VM!\n",
+            (unsigned int)get_current_cpu_id());
+    // TODO: [p4-task1 cont.] remove the brake and continue to start user processes.
+    kernel_brake();
 
     while (1) {
         // If you do non-preemptive scheduling, it's used to surrender control

@@ -5,7 +5,7 @@
 .equ os_size_loc, 0x502001fc
 
 // kernel address (move kernel to here, and jmp here to start kernel)
-.equ kernel, 0x50201000
+.equ kernel, 0x50202000
 
 // BIOS function entry (jump here to use BIOS APIs)
 .equ bios_func_entry, 0x50150000
@@ -32,10 +32,6 @@ main:
   lh a1, (a1)  // num_of_blocks
   li a2, 1  // block_id
   jal bios_func_entry
-
-
-	// [p1-task4] load task-related arguments and pass them to kernel
-
 
 	// [p1-task2] jump to kernel to start UCAS-OS
   j kernel

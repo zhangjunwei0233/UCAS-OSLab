@@ -1,0 +1,154 @@
+
+# Project4: Virtual Memory
+
+## Relevant Knowledge
+
+
+### How to translate vaddr into paddr? (Sv39 as example)
+
+Each process has its own Page Tables, which is stored inside `satp`
+register's PPN (Physical Page Number) field. (PPN field can be
+viewed as a pointer pointing to the Page Table in pysical addr. In
+this case, we use Sv39, so PPN is 44 bit long, each page is 4KB in
+size. Thus `PPN << 12` produces the Page Table's pysical addr pointer
+value.)
+
+`satp` pointer:
+
+| MODE |     ASID     |           PPN             |
+<- 4 -> <---- 16 ----> <---------- 44 ----------->
+
+- MODE: addr translation model, 8 for Sv39
+- ASID: process id
+- PPN: Pysical Page Number of first-level PT
+
+each PTE (Page Table Entry) is 64 bit long, thus one PF (Page Frame)
+can store exactly 4KB/64bit = 2^9 entrys. So, we can use a 9 bit long
+VPN (Virual Page Number) to index a PTE in a PF. In Sv39, we use three
+level PT, so we have 3*9 (VPN) + 12 (offset) = 39 bit virtual addr.
+
+a PTE entry:
+|  --  |             PPN             |     attr    |
+ <-10-> <----------- 44  -----------> <---- 8 ---->
+
+- --: reservered
+- PPN: Pysical Page Number of next level PT (non-leaf node) / PF (leaf node)
+- attr: attributes of the PF (leaf node) / all zeros (non-leaf node)
+
+So the process of vaddr -> paddr translation could be represented as:
+
+```C
+// Input vaddr:
+//    vpn[2] vpn[1] vpn[0] offset
+
+PTE *pgdir[512];  // Highest level PT
+
+// Use vpn2 to get second level PT
+if (pgdir[vpn2] == 0) {  // Fail to index PTE using VPN
+    raise_exception("page fault");
+}
+PTE *second_level_pgdir = get_va(pgdir[vpn2]);
+
+// Use vpn1 to get third level PT
+if (second_level_pgdir[vpn1] == 0) {
+    raise_exception("page fault");
+}
+PTE *third_level_pgdir = get_va(second_level_pgdir[vpn1]);
+
+// Use vpn0 to get pysical PF
+if (third_level_pgdir[vpn0] == 0) {
+    raise_exception("page fault");
+}
+uint64_t ppn = get_ppn(third_level_pgdir[vpn0]);
+
+// Combine with offset to form paddr
+uint64_t paddr = (ppn << 12) | offset;
+```
+
+### How sofware and Hardware cooperate?
+
+virtual memory management is an art of software and hardware cooperation. As CPU
+runs instructions in vaddr. It needs hardware to translate the vaddr into paddr.
+But software also need to provide hardware with the Page Tables in translation,
+and dynamically resolve Page Fault at run time.
+
+0. Software: Enable VM and prepare Page Tabels & `satp` reg for each process.
+1. Hardware: If vaddr is enabled, CPU first tries to took up TLB, then the
+PT pointed by `satp` to translate vaddr into paddr
+3. Hardware: Trigger exceptions on Fage Fault / Missing Permission.
+4. Software: Handles these exceptions.
+5. Software: Flush TLB on process switch to prevent reading into the wrong mappings.
+
+### How can kernel manage physical memory?
+
+When VM is enabled, every process, even kernel, runs in vaddr. If kernel's
+vaddr doesn't have a fixed mapping with paddr, kernel will NOT be able to
+manage physical memory (allocate, recycle, monitor...).
+
+The way to solve this is to implement a fixed mapping between kernel's vaddr
+and paddr. The most direct way is a SHIFT:
+
+0xffffffc0_50200000 (vaddr) ~ 0x00000000_50200000 (paddr)
+0xffffffc0_55200000 (vaddr) ~ 0x00000000_55200000 (paddr)
+
+In that way, if kernel wants to access pmem at paddr, it only need to access
+`KERNEL_VA_OFFSET + paddr` as vaddr.
+
+Different processes have the same fixed kernel mapping, so they can use the same
+kernel PTs.
+
+## Task 1: boot kernel using VM
+
+### Project Physical memory layout
+
+- 0x5000_0000 ~ 0x5020_0000: Boot Block code and runtime memory
+- 0x5020_0000 ~ 0x5100_0000: Kernel data/code
+    - 0x5020_0000 ~ 0x5020_2000: temp stack for booting (`start.S`)
+    - 0x5020_2000 ~ 0x5050_0000: Kernel code (`bootblock.S`)
+    - 0x5050_0000 ~     ...    : Kernel stacks (`head.S`)
+- 0x5100_0000 ~ 0x5200_0000: Kernel's Page Tables
+- 0x5200_0000 ~ 0x6000_0000: Reserved for dynamic allocation (user program)
+
+### Project Virtual memory layout
+
+### Project VM addr mappings
+
+Kernel vaddr mappings: `arch/riscv/kernel/boot.c:setup_vm()`
+1. PT stored in 0x5100_0000 (paddr)
+1. 0x5000_0000 ~ 0x6000_0000:
+    - mapped to 0xffff_ffc0_5000_0000 ~ 0xffff_ffc0_6000_0000
+3. 0x5000_0000 ~ 0x5100_0000:
+    - mapped to 0x5000_0000 ~ 0x5100_0000
+    - This is a **temp** identity mapping: `_boot`, `_start`, the BOOT_INFO
+      block, and the bootstrap stacks all continue to execute in this low physical
+      window until every hart switches to the permanent high-VA stack.  If we
+      dropped the mapping earlier (e.g., before the secondary hart wakes up),
+      that hart would flip `satp`, take a page fault immediately when touching
+      its still-low stack, and the system would hang before printing the
+      `> [INIT] CPU #i has entered kernel with VM!` banner.  Once both harts have
+      switched to their high stacks and read the boot info, `init/main.c`
+      finally unmaps this range.
+### Boot process
+
+Before enabling VM
+
+1. `start.S`: Disable all interrupts, setup boot_stack_top_base
+2. `boot.c`: setup kernel PTs, create kernel mapping and boot mapping (only main core)
+            enable vm;
+
+After enabling VM
+
+3. `head.S`: clear BSS section (only main core), allocate bootstrap stack per hart.
+4. `init/main.c`: Do initialization, release temp mapping.
+
+### Tasks finished
+
+- [x] Boot relocation and stacks
+    - `bootblock.S` copies the kernel to 0x50202000
+    - `_boot` runs on the temporary stack at 0x50202000
+    - and `_start` immediately switches each hart onto its dedicated high-VA stack (offset from `0xffffffc050500000`) before touching C.
+- [x] Sv39 helper & page-table bring-up
+    - Filled in the pgtable helpers
+    - built the early kernel page table in `boot.c` and enabled Sv39 on hart0/secondaries so the kernel text/data window (0xffffffc050000000–0xffffffc060000000) permanently maps physical 0x5000_0000–0x6000_0000.
+- [x] Kernel init & temporary mapping teardown
+    - `init/main.c` drops the low 0x5000_0000–0x5100_0000 identity map after all harts are online

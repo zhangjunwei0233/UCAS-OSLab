@@ -70,48 +70,82 @@ static inline void set_satp(
 #define PPN_BITS 9lu
 #define NUM_PTE_ENTRY (1 << PPN_BITS)
 
+#define KERNEL_VA_BASE 0xffffffc000000000ul
+
 typedef uint64_t PTE;
 
 /* Translation between physical addr and kernel virtual addr */
 static inline uintptr_t kva2pa(uintptr_t kva)
 {
-    /* TODO: [P4-task1] */
+    /* [P4-task1] */
+    return kva - KERNEL_VA_BASE;
 }
 
 static inline uintptr_t pa2kva(uintptr_t pa)
 {
-    /* TODO: [P4-task1] */
+    /* [P4-task1] */
+    return pa + KERNEL_VA_BASE;
 }
 
 /* get physical page addr from PTE 'entry' */
 static inline uint64_t get_pa(PTE entry)
 {
-    /* TODO: [P4-task1] */
+    /* [P4-task1] */
+    return (entry >> _PAGE_PFN_SHIFT) << NORMAL_PAGE_SHIFT;
 }
 
 /* Get/Set page frame number of the `entry` */
 static inline long get_pfn(PTE entry)
 {
-    /* TODO: [P4-task1] */
+    /* [P4-task1] */
+    return entry >> _PAGE_PFN_SHIFT;
 }
 static inline void set_pfn(PTE *entry, uint64_t pfn)
 {
-    /* TODO: [P4-task1] */
+    /* [P4-task1] */
+    uint64_t low_bits_mask = (1lu << _PAGE_PFN_SHIFT) - 1;
+    *entry &= low_bits_mask;
+    *entry |= (pfn << _PAGE_PFN_SHIFT);
 }
 
 /* Get/Set attribute(s) of the `entry` */
 static inline long get_attribute(PTE entry, uint64_t mask)
 {
-    /* TODO: [P4-task1] */
+    /* [P4-task1] */
+    return entry & mask;
 }
 static inline void set_attribute(PTE *entry, uint64_t bits)
 {
-    /* TODO: [P4-task1] */
+    /* [P4-task1] */
+    *entry |= bits;
 }
 
 static inline void clear_pgdir(uintptr_t pgdir_addr)
 {
-    /* TODO: [P4-task1] */
+    /* [P4-task1] */
+    uint64_t *p = (uint64_t *)(pgdir_addr);
+    for (uintptr_t i = 0;
+         i < NORMAL_PAGE_SIZE / sizeof(uint64_t); ++i) {
+        p[i] = 0;
+    }
+}
+
+static inline void unmap_large_page_range(PTE *pgdir, uintptr_t start_va,
+                                        uintptr_t end_va)
+{
+    for (uintptr_t va = start_va; va < end_va; va += LARGE_PAGE_SIZE) {
+        uint64_t vpn2 = (va & VA_MASK) >>
+                        (NORMAL_PAGE_SHIFT + PPN_BITS + PPN_BITS);
+        uint64_t vpn1 = 
+            (va >> (NORMAL_PAGE_SHIFT + PPN_BITS)) &
+            (NUM_PTE_ENTRY - 1);
+        if (!pgdir[vpn2]) {
+            continue;
+        }
+        PTE *pmd = (PTE *)pa2kva(get_pa(pgdir[vpn2]));
+        pmd[vpn1] = 0;
+    }
+    local_flush_tlb_all();
 }
 
 #endif  // PGTABLE_H

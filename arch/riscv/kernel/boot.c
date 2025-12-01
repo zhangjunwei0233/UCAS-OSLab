@@ -14,14 +14,26 @@ static uintptr_t ARRTIBUTE_BOOTKERNEL alloc_page()
     return pg_base;
 }
 
-// using 2MB large page
+/*
+ * Create Page Table that maps va into a 2MB large page at pa
+ *
+ * Example: va = 0xffff_ffc0_5020_0000, pa = 0x0000_0000_5020_0000
+ *
+ * 1. Extract 39 bit vaddr: va = 0xc0_5020_0000
+ * 2. Extract vpn2 and vpn1:
+ *      vpn2 = 1_0000_0001 (9 bits)
+ *      vpn1 = 0_1000_0001 (9 bits)
+ * 3. Find the second-level PTE, if not exist, alloc one
+ * 4. Register pa (0x50200) to PTE's PPN field, and set attribute
+ */
 static void ARRTIBUTE_BOOTKERNEL map_page(uint64_t va, uint64_t pa, PTE *pgdir)
 {
     va &= VA_MASK;
     uint64_t vpn2 =
         va >> (NORMAL_PAGE_SHIFT + PPN_BITS + PPN_BITS);
-    uint64_t vpn1 = (vpn2 << PPN_BITS) ^
-                    (va >> (NORMAL_PAGE_SHIFT + PPN_BITS));
+    uint64_t vpn1 =
+        (va >> (NORMAL_PAGE_SHIFT + PPN_BITS)) &
+        (NUM_PTE_ENTRY - 1);
     if (pgdir[vpn2] == 0) {
         // alloc a new second-level page directory
         set_pfn(&pgdir[vpn2], alloc_page() >> NORMAL_PAGE_SHIFT);
@@ -77,7 +89,7 @@ int ARRTIBUTE_BOOTKERNEL boot_kernel(unsigned long mhartid)
     }
 
     /* enter kernel */
-    ((kernel_entry_t)pa2kva(_start))(mhartid);
+    ((kernel_entry_t)pa2kva((uintptr_t)_start))(mhartid);
 
     return 0;
 }
