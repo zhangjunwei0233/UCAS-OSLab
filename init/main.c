@@ -1,3 +1,5 @@
+#include "os/sched.h"
+#include "type.h"
 #include <os/irq.h>
 #include <os/lock.h>
 #include <os/kernel.h>
@@ -92,7 +94,8 @@ int main(void)
         unmap_large_page_range(pgdir, 0x50000000lu, 0x51000000lu);
 
         // Start shell process
-        do_exec("shell", 0, NULL);
+        pid_t shell_pid = do_exec("shell", 0, NULL);
+        do_set_affinity(shell_pid, sched_all_cpu_mask());
     }
 
 

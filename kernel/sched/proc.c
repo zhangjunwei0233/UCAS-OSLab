@@ -8,6 +8,7 @@
 #include <os/cross_proc.h>
 #include <printk.h>
 #include <os/loader.h>
+#include <pgtable.h>
 
 #include "sched_internal.h"
 
@@ -28,6 +29,26 @@ extern void ret_from_exception(void);
 /*===========================================================*/
 // Helpers
 /*===========================================================*/
+
+/*
+ * Check if a PTE could be freed on process kill
+ *
+ * Becuase user programs share the same L2/L3 tables with kernel,
+ * freeing them will cause page faults.
+ * So only mappings inside User Space (39-bit vaddr that start with 0)
+ * are safe to free
+ */
+static inline int sched_should_free_pgdir_entry(int index, PTE entry)
+{
+    uint64_t user_mask = 1ull << (PPN_BITS - 1);
+    if ((index & user_mask) != 0) {
+        return 0;
+    }
+    if (!get_attribute(entry, _PAGE_USER)) {
+        return 0;
+    }
+    return 1;
+}
 
 static void _release_waiters(pcb_t *task)
 {
@@ -183,7 +204,8 @@ static void free_user_l3_table(PTE *pte)
         if (pte[i] == 0) {
             continue;
         }
-        uintptr_t kva = (uintptr_t)pa2kva(get_pa(pte[i]));
+        uintptr_t pa = get_pa(pte[i]);
+        uintptr_t kva = (uintptr_t)pa2kva(pa);
         freePage(kva);
         pte[i] = 0;
     }
@@ -225,9 +247,12 @@ static void sched_release_address_space(pcb_t *task)
     }
 
     PTE *pgdir = (PTE *)pa2kva(task->pgdir_pa);
-    for (int i = 0; i < NUM_PTE_ENTRY / 2; ++i) {
+    for (int i = 0; i < NUM_PTE_ENTRY; ++i) {
         PTE entry = pgdir[i];
         if (entry == 0) {
+            continue;
+        }
+        if (!sched_should_free_pgdir_entry(i, entry)) {
             continue;
         }
         if (get_attribute(entry, _PAGE_READ | _PAGE_WRITE | _PAGE_EXEC)) {

@@ -57,6 +57,7 @@
   sd t0, OFFSET_REG_SP(sp)
   sd sp, PCB_KERNEL_SP(tp)
   sd t0, PCB_USER_SP(tp)
+  csrw CSR_SSCRATCH, sp
 
   /*
    * Disable user-mode memory access as it should only be set in the

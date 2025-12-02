@@ -25,9 +25,11 @@ void setup_idle_pcbs(void)
         idle->wakeup_time = 0;
         idle->last_hart = hart;
         idle->affinity_mask = (hart < 64) ? (1UL << hart) : 0;
-        pid0_stack[hart] =
-            INIT_KERNEL_STACK + (2 * hart + 1) * PAGE_SIZE;
-        idle->kernel_sp = pid0_stack[hart];
+        ptr_t stack_base = allocPage(1);
+        ptr_t stack_top = stack_base + PAGE_SIZE;
+        pid0_stack[hart] = stack_top;
+        idle->kernel_stack_base = stack_base;
+        idle->kernel_sp = stack_top;
         idle->user_sp = (ptr_t)NULL;
         idle->pgdir_pa = PGDIR_PA;
     }
