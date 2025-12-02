@@ -7,7 +7,7 @@
 
 static mutex_lock_t mlocks[LOCK_NUM];
 
-static int __remove_from_queue(list_head *queue, pcb_t *task)
+static int _remove_from_queue(list_head *queue, pcb_t *task)
 {
     if (queue == NULL || task == NULL) {
         return 0;
@@ -23,7 +23,7 @@ static int __remove_from_queue(list_head *queue, pcb_t *task)
     return 0;
 }
 
-static void __mutex_unlock(mutex_lock_t *mlock)
+static void _mutex_unlock(mutex_lock_t *mlock)
 {
     mlock->owner = -1;
 
@@ -97,7 +97,7 @@ void do_mutex_lock_release(int mlock_idx)
         return;
     }
 
-    __mutex_unlock(mlock);
+    _mutex_unlock(mlock);
 }
 
 void do_mutex_release_owner(pid_t owner)
@@ -109,7 +109,7 @@ void do_mutex_release_owner(pid_t owner)
     for (int i = 0; i < LOCK_NUM; ++i) {
         mutex_lock_t *mlock = &mlocks[i];
         if (mlock->owner == owner) {
-            __mutex_unlock(mlock);
+            _mutex_unlock(mlock);
         }
     }
 }
@@ -125,7 +125,7 @@ int mutex_detach_blocked(pcb_t *task)
         if (mlock->key == -1) {
             continue;
         }
-        if (__remove_from_queue(&mlock->block_queue, task)) {
+        if (_remove_from_queue(&mlock->block_queue, task)) {
             return 1;
         }
     }

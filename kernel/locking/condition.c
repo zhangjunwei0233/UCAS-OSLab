@@ -6,7 +6,7 @@
 
 static condition_t conditions[CONDITION_NUM];
 
-static int __remove_from_queue(list_head *queue, pcb_t *task)
+static int _remove_from_queue(list_head *queue, pcb_t *task)
 {
     if (queue == NULL || task == NULL) {
         return 0;
@@ -139,7 +139,7 @@ int condition_detach_blocked(pcb_t *task)
         if (cond->key == -1) {
             continue;
         }
-        if (__remove_from_queue(&cond->wait_queue, task)) {
+        if (_remove_from_queue(&cond->wait_queue, task)) {
             return 1;
         }
     }

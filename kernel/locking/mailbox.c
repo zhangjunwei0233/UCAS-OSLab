@@ -14,7 +14,7 @@ typedef struct mbox_holder_entry
 static mailbox_t mboxes[MBOX_NUM];
 static mbox_holder_entry_t mbox_refs[MBOX_NUM][NUM_MAX_TASK];
 
-static void __holder_reset(mbox_holder_entry_t *table)
+static void _holder_reset(mbox_holder_entry_t *table)
 {
     for (int i = 0; i < NUM_MAX_TASK; ++i) {
         table[i].task = NULL;
@@ -22,7 +22,7 @@ static void __holder_reset(mbox_holder_entry_t *table)
     }
 }
 
-static mbox_holder_entry_t *__holder_find(mbox_holder_entry_t *table, pcb_t *task)
+static mbox_holder_entry_t *_holder_find(mbox_holder_entry_t *table, pcb_t *task)
 {
     if (task == NULL) {
         return NULL;
@@ -35,7 +35,7 @@ static mbox_holder_entry_t *__holder_find(mbox_holder_entry_t *table, pcb_t *tas
     return NULL;
 }
 
-static mbox_holder_entry_t *__holder_alloc(mbox_holder_entry_t *table)
+static mbox_holder_entry_t *_holder_alloc(mbox_holder_entry_t *table)
 {
     for (int i = 0; i < NUM_MAX_TASK; ++i) {
         if (table[i].task == NULL || table[i].count == 0) {
@@ -47,7 +47,7 @@ static mbox_holder_entry_t *__holder_alloc(mbox_holder_entry_t *table)
     return NULL;
 }
 
-static void __mbox_wake_waiter(list_head *queue)
+static void _mbox_wake_waiter(list_head *queue)
 {
     if (list_empty(queue)) {
         return;
@@ -56,19 +56,19 @@ static void __mbox_wake_waiter(list_head *queue)
     do_unblock(node);
 }
 
-static int __mbox_valid_index(int idx)
+static int _mbox_valid_index(int idx)
 {
     return idx >= 0 && idx < MBOX_NUM;
 }
 
-static void __mbox_track_open(int idx, pcb_t *task)
+static void _mbox_track_open(int idx, pcb_t *task)
 {
     if (idx < 0 || idx >= MBOX_NUM || task == NULL) {
         return;
     }
-    mbox_holder_entry_t *slot = __holder_find(mbox_refs[idx], task);
+    mbox_holder_entry_t *slot = _holder_find(mbox_refs[idx], task);
     if (slot == NULL) {
-        slot = __holder_alloc(mbox_refs[idx]);
+        slot = _holder_alloc(mbox_refs[idx]);
     }
     if (slot == NULL) {
         return;
@@ -77,12 +77,12 @@ static void __mbox_track_open(int idx, pcb_t *task)
     slot->count++;
 }
 
-static int __mbox_track_close(int idx, pcb_t *task, int refs)
+static int _mbox_track_close(int idx, pcb_t *task, int refs)
 {
     if (idx < 0 || idx >= MBOX_NUM || task == NULL) {
         return 0;
     }
-    mbox_holder_entry_t *slot = __holder_find(mbox_refs[idx], task);
+    mbox_holder_entry_t *slot = _holder_find(mbox_refs[idx], task);
     if (slot == NULL || slot->count == 0) {
         return 0;
     }
@@ -96,7 +96,7 @@ static int __mbox_track_close(int idx, pcb_t *task, int refs)
     return refs;
 }
 
-static void __mbox_reset_mailbox(int idx)
+static void _mbox_reset_mailbox(int idx)
 {
     mailbox_t *mb = &mboxes[idx];
     mb->name[0] = '\0';
@@ -108,15 +108,15 @@ static void __mbox_reset_mailbox(int idx)
     list_init(&mb->send_queue);
     list_init(&mb->recv_queue);
     while (!list_empty(&mb->send_queue)) {
-        __mbox_wake_waiter(&mb->send_queue);
+        _mbox_wake_waiter(&mb->send_queue);
     }
     while (!list_empty(&mb->recv_queue)) {
-        __mbox_wake_waiter(&mb->recv_queue);
+        _mbox_wake_waiter(&mb->recv_queue);
     }
-    __holder_reset(mbox_refs[idx]);
+    _holder_reset(mbox_refs[idx]);
 }
 
-static void __mbox_apply_ref_drop(int idx, int refs)
+static void _mbox_apply_ref_drop(int idx, int refs)
 {
     if (idx < 0 || idx >= MBOX_NUM || refs <= 0) {
         return;
@@ -128,7 +128,7 @@ static void __mbox_apply_ref_drop(int idx, int refs)
     }
 
     if (refs >= mb->ref_count) {
-        __mbox_reset_mailbox(idx);
+        _mbox_reset_mailbox(idx);
         return;
     }
 
@@ -147,7 +147,7 @@ void init_mbox(void)
         mb->tail = 0;
         mb->data_count = 0;
         mb->name[0] = '\0';
-        __holder_reset(mbox_refs[i]);
+        _holder_reset(mbox_refs[i]);
     }
 }
 
@@ -163,7 +163,7 @@ int do_mbox_open(char *name)
         mailbox_t *mb = &mboxes[i];
         if (mb->valid && strcmp(mb->name, name) == 0) {
             mb->ref_count++;
-            __mbox_track_open(i, current_running);
+            _mbox_track_open(i, current_running);
             return i;
         }
         if (!mb->valid && empty_idx == -1) {
@@ -185,13 +185,13 @@ int do_mbox_open(char *name)
     mb->data_count = 0;
     strncpy(mb->name, name, MAX_MBOX_LENGTH - 1);
     mb->name[MAX_MBOX_LENGTH - 1] = '\0';
-    __mbox_track_open(empty_idx, current_running);
+    _mbox_track_open(empty_idx, current_running);
     return empty_idx;
 }
 
 void do_mbox_close(int mbox_idx)
 {
-    if (!__mbox_valid_index(mbox_idx)) {
+    if (!_mbox_valid_index(mbox_idx)) {
         return;
     }
 
@@ -201,16 +201,16 @@ void do_mbox_close(int mbox_idx)
         return;
     }
 
-    int removed = __mbox_track_close(mbox_idx, current_running, 1);
+    int removed = _mbox_track_close(mbox_idx, current_running, 1);
     if (removed <= 0) {
         return;
     }
-    __mbox_apply_ref_drop(mbox_idx, removed);
+    _mbox_apply_ref_drop(mbox_idx, removed);
 }
 
 int do_mbox_send(int mbox_idx, void *msg, int msg_length)
 {
-    if (!__mbox_valid_index(mbox_idx) || msg_length < 0 || msg == NULL) {
+    if (!_mbox_valid_index(mbox_idx) || msg_length < 0 || msg == NULL) {
         return -1;
     }
 
@@ -244,14 +244,14 @@ int do_mbox_send(int mbox_idx, void *msg, int msg_length)
         }
         mb->data_count += msg_length;
 
-        __mbox_wake_waiter(&mb->recv_queue);
+        _mbox_wake_waiter(&mb->recv_queue);
         return blocked;
     }
 }
 
 int do_mbox_recv(int mbox_idx, void *msg, int msg_length)
 {
-    if (!__mbox_valid_index(mbox_idx) || msg_length < 0 || msg == NULL) {
+    if (!_mbox_valid_index(mbox_idx) || msg_length < 0 || msg == NULL) {
         return -1;
     }
 
@@ -281,7 +281,7 @@ int do_mbox_recv(int mbox_idx, void *msg, int msg_length)
         }
         mb->data_count -= msg_length;
 
-        __mbox_wake_waiter(&mb->send_queue);
+        _mbox_wake_waiter(&mb->send_queue);
         return blocked;
     }
 }
@@ -317,13 +317,13 @@ void mailbox_release_dead_owner(pcb_t *task)
     }
 
     for (int i = 0; i < MBOX_NUM; ++i) {
-        mbox_holder_entry_t *slot = __holder_find(mbox_refs[i], task);
+        mbox_holder_entry_t *slot = _holder_find(mbox_refs[i], task);
         if (slot == NULL || slot->count == 0) {
             continue;
         }
         int refs = slot->count;
         slot->task = NULL;
         slot->count = 0;
-        __mbox_apply_ref_drop(i, refs);
+        _mbox_apply_ref_drop(i, refs);
     }
 }

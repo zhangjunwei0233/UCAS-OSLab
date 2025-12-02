@@ -1,5 +1,5 @@
-#ifndef CROSS_PROC_H
-#define CROSS_PROC_H
+#ifndef INCLUDE_CROSS_PROC_H
+#define INCLUDE_CROSS_PROC_H
 
 #include <type.h>
 #include <os/mm.h>

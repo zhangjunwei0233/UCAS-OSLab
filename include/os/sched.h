@@ -113,9 +113,6 @@ extern pid_t process_id;
 extern pcb_t pcb[NUM_MAX_TASK];
 extern pcb_t pid0_pcb[];
 extern ptr_t pid0_stack[];
-extern void init_pcb_stack(ptr_t kernel_stack, ptr_t user_stack,
-                           ptr_t entry_point, pcb_t *pcb,
-                           reg_t arg0, reg_t arg1, reg_t arg2, reg_t arg3);
 
 extern void switch_to(pcb_t *prev, pcb_t *next);
 void do_scheduler(void);

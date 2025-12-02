@@ -3,7 +3,7 @@
 .section ".entry_function","ax"
 ENTRY(_start)
 
-    /* TODO: [p1-task3] setup C runtime environment for the user program */
+    /* [p1-task3] setup C runtime environment for the user program */
 
     // Clear .bss
     la t0, __bss_start
@@ -16,12 +16,12 @@ ENTRY(_start)
         blt t0, t1, bss_loop
 
 
-    /* TODO: [p1-task3] enter main function */
+    /* [p1-task3] enter main function */
     call main
 
 
     /************************************************************/
-    /* TODO: [P3] call sys_exit */
+    /* [P3] call sys_exit */
     /************************************************************/
     call sys_exit
 

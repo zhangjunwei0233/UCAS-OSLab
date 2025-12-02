@@ -1,197 +1,66 @@
-#include "pgtable.h"
-#include <common.h>
-#include <asm.h>
-#include <asm/regs.h>
-#include <asm/unistd.h>
-#include <os/loader.h>
 #include <os/irq.h>
-#include <os/sched.h>
 #include <os/lock.h>
 #include <os/kernel.h>
-#include <os/task.h>
 #include <os/string.h>
-#include <os/mm.h>
 #include <os/time.h>
 #include <os/smp.h>
 #include <os/init.h>
-#include <os/sched_internal.h>
 #include <screen.h>
 #include <printk.h>
-#include <type.h>
-#include <csr.h>
 
 #define VERSION_BUF 50
-#define INPUT_BUF_LEN 64
 
 int version = 2; // version must between 0 and 9
 char buf[VERSION_BUF];
 
-// Task info array
-task_info_t tasks[TASK_MAXNUM];
-short task_num = 0;
+static void _boot_core_init(uint64_t hart);
+static void _secondary_core_init(uint64_t hart);
 
-static void __setup_idle_pcbs(void);
-static void __bind_cpu_idle(uint64_t hart);
-static void __boot_core_init(uint64_t hart);
-static void __secondary_core_init(uint64_t hart);
-static void __start_cpu_timer(void);
 
-static void __init_jmptab(void)
-{
-    volatile long (*(*jmptab))() = (volatile long (*(*))())KERNEL_JMPTAB_BASE;
 
-    jmptab[CONSOLE_PUTSTR]  = (long (*)())port_write;
-    jmptab[CONSOLE_PUTCHAR] = (long (*)())port_write_ch;
-    jmptab[CONSOLE_GETCHAR] = (long (*)())port_read_ch;
-    jmptab[SD_READ]         = (long (*)())sd_read;
-    jmptab[SD_WRITE]        = (long (*)())sd_write;
-    jmptab[QEMU_LOGGING]    = (long (*)())qemu_logging;
-    jmptab[SET_TIMER]       = (long (*)())set_timer;
-    jmptab[READ_FDT]        = (long (*)())read_fdt;
-    jmptab[MOVE_CURSOR]     = (long (*)())screen_move_cursor;
-    jmptab[PRINT]           = (long (*)())printk;
-    jmptab[YIELD]           = (long (*)())do_scheduler;
-    jmptab[MUTEX_INIT]      = (long (*)())do_mutex_lock_init;
-    jmptab[MUTEX_ACQ]       = (long (*)())do_mutex_lock_acquire;
-    jmptab[MUTEX_RELEASE]   = (long (*)())do_mutex_lock_release;
-}
-
-/*
- *  Read task info from SD card to Task info array
- */
-static void __init_task_info(void)
-{
-    uint32_t appinfo_size =
-        *(uint32_t *)BOOT_INFO_ADDR(BOOT_INFO_APPINFO_SIZE_OFFSET);
-    uint32_t appinfo_offset =
-        *(uint32_t *)BOOT_INFO_ADDR(BOOT_INFO_APPINFO_OFFSET_OFFSET);
-    task_num = *(short *)BOOT_INFO_ADDR(BOOT_INFO_TASKNUM_OFFSET);
-
-    memset(tasks, 0, sizeof(tasks));
-
-    if (task_num <= 0) {
-        return;
-    }
-
-    if (task_num > TASK_MAXNUM) {
-        task_num = TASK_MAXNUM;
-    }
-
-    if (appinfo_size > sizeof(task_info_t) * TASK_MAXNUM) {
-        appinfo_size = sizeof(task_info_t) * TASK_MAXNUM;
-    }
-
-    uint32_t sector = appinfo_offset / SECTOR_SIZE;
-    uint32_t sector_offset = appinfo_offset % SECTOR_SIZE;
-    uint32_t bytes_to_read = sector_offset + appinfo_size;
-    uint32_t sector_cnt = NBYTES2SEC(bytes_to_read);
-
-    if (sector_cnt == 0) {
-        task_num = 0;
-        return;
-    }
-
-    static uint8_t raw_info_buf[SECTOR_SIZE * 8];
-
-    bios_sd_read((unsigned)(uintptr_t)raw_info_buf, sector_cnt, sector);
-    memcpy((uint8_t *)tasks, raw_info_buf + sector_offset, appinfo_size);
-
-    bios_putstr("Available apps:\n\r");
-    for (int i = 0; i < task_num; ++i) {
-        tasks[i].name[TASK_NAME_LEN - 1] = '\0';
-        bios_putstr("  - ");
-        bios_putstr(tasks[i].name);
-        bios_putstr("\n\r");
-    }
-}
-
-/*
- *  Initialize idle processes' pcb blocks
- *
- *  Each CPU core has its own kernel stack and runs its own
- *  idle process (Since multiple CPU cores could idle at the
- *  same time, so we need seperate idle processes and
- *  resources like stack)
- */
-static void __setup_idle_pcbs(void)
-{
-    for (uint64_t hart = 0; hart < NR_CPUS; ++hart) {
-        pcb_t *idle = &pid0_pcb[hart];
-        memset(idle, 0, sizeof(pcb_t));
-        list_init(&idle->list);
-        list_init(&idle->wait_list);
-        idle->pid = 0;
-        idle->status = TASK_RUNNING;
-        idle->cursor_x = 0;
-        idle->cursor_y = 0;
-        idle->wakeup_time = 0;
-        idle->last_hart = hart;
-        idle->affinity_mask = (hart < 64) ? (1UL << hart) : 0;
-        pid0_stack[hart] =
-            INIT_KERNEL_STACK + (2 * hart + 1) * PAGE_SIZE;
-        idle->kernel_sp = pid0_stack[hart];
-        idle->user_sp = (ptr_t)NULL;
-        idle->pgdir_pa = PGDIR_PA;
-    }
-}
-
-/*
- *  init_syscall  -  register a syscall table
- */
-/*
- *  Activate cpu idle  -  Bind the running hart into its idle PCB
- *
- *  Bind the running hart to its idle PCB so the bootstrap context
- *  merges into the normal scheduler path:
- *  both `current_running` (via TP) and `sscratch` must already
- *  reference a valid PCB/trap frame before the first exception.
- */
-static void __bind_cpu_idle(uint64_t hart)
-{
-    if (hart >= NR_CPUS) {
-        hart = 0;
-    }
-    pcb_t *idle = &pid0_pcb[hart];
-    current_running = idle;
-    // Ensure traps from pid0 have a valid kernel stack pointer in sscratch
-    reg_t scratch = (reg_t)(pid0_stack[hart] - sizeof(regs_context_t));
-    asm volatile("csrw sscratch, %0" : : "r"(scratch) : "memory");
-}
-
-static void __start_cpu_timer(void)
-{
-    bios_set_timer(get_ticks() + TIMER_INTERVAL);
-    enable_interrupt();
-}
-
-static void __boot_core_init(uint64_t hart)
+static void _boot_core_init(uint64_t hart)
 {
     (void)hart;
     // Init jump table provided by kernel and bios(ΦωΦ)
-    __init_jmptab();
+    init_jmptab();
 
     // Init task information (〃'▽'〃)
-    __init_task_info();
+    init_task_info();
 
     // Init Process Control Blocks |•'-'•) ✧
-    __setup_idle_pcbs();
-    __bind_cpu_idle(0);
+    setup_idle_pcbs();
+    bind_cpu_idle(0);
     printk("> [INIT] PCB initialization succeeded.\n");
 
     // Read CPU frequency (｡•ᴗ-)_
     time_base = bios_read_fdt(TIMEBASE);
 
-    init_kernel_subsystems();
+    // Init lock mechanism o(´^｀)o
+    init_locks();
+    init_barriers();
+    init_conditions();
+    init_semaphores();
+    init_mbox();
+    smp_init();
+    printk("> [INIT] Lock mechanism initialization succeeded.\n");
+
+    // Init interrupt (^_^)
+    init_exception();
+    printk("> [INIT] Interrupt processing initialization succeeded.\n");
 
     // Init system call table (0_0)
     init_syscall_table();
     printk("> [INIT] System call initialized successfully.\n");
+
+    // Init screen (QAQ)
+    init_screen();
+    printk("> [INIT] SCREEN initialization succeeded.\n");
 }
 
-static void __secondary_core_init(uint64_t hart)
+static void _secondary_core_init(uint64_t hart)
 {
     // Bind core to its idle process
-    __bind_cpu_idle(hart);
+    bind_cpu_idle(hart);
 }
 
 int main(void)
@@ -200,16 +69,16 @@ int main(void)
 
     // Initialization
     if (hart == 0) {
-        __boot_core_init(hart);
+        _boot_core_init(hart);
     } else {
-        __secondary_core_init(hart);
+        _secondary_core_init(hart);
     }
 
     // Register STVEC and setup SSIE, STIE
     setup_exception();
 
     // Turn on timer and setup SSTATUS
-    __start_cpu_timer();
+    start_cpu_timer();
 
     // Mark current core as online
     smp_mark_online(hart);

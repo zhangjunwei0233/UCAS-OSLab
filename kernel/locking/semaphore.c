@@ -13,7 +13,7 @@ typedef struct sema_holder_entry
 static semaphore_t semaphores[SEMAPHORE_NUM];
 static sema_holder_entry_t sema_holders[SEMAPHORE_NUM][NUM_MAX_TASK];
 
-static void __holder_reset(sema_holder_entry_t *table)
+static void _holder_reset(sema_holder_entry_t *table)
 {
     for (int i = 0; i < NUM_MAX_TASK; ++i) {
         table[i].task = NULL;
@@ -21,7 +21,7 @@ static void __holder_reset(sema_holder_entry_t *table)
     }
 }
 
-static sema_holder_entry_t *__holder_find(sema_holder_entry_t *table, pcb_t *task)
+static sema_holder_entry_t *_holder_find(sema_holder_entry_t *table, pcb_t *task)
 {
     if (task == NULL) {
         return NULL;
@@ -34,7 +34,7 @@ static sema_holder_entry_t *__holder_find(sema_holder_entry_t *table, pcb_t *tas
     return NULL;
 }
 
-static sema_holder_entry_t *__holder_alloc(sema_holder_entry_t *table)
+static sema_holder_entry_t *_holder_alloc(sema_holder_entry_t *table)
 {
     for (int i = 0; i < NUM_MAX_TASK; ++i) {
         if (table[i].task == NULL || table[i].count == 0) {
@@ -46,14 +46,14 @@ static sema_holder_entry_t *__holder_alloc(sema_holder_entry_t *table)
     return NULL;
 }
 
-static void __semaphore_track_down(int idx, pcb_t *task)
+static void _semaphore_track_down(int idx, pcb_t *task)
 {
     if (idx < 0 || idx >= SEMAPHORE_NUM || task == NULL) {
         return;
     }
-    sema_holder_entry_t *slot = __holder_find(sema_holders[idx], task);
+    sema_holder_entry_t *slot = _holder_find(sema_holders[idx], task);
     if (slot == NULL) {
-        slot = __holder_alloc(sema_holders[idx]);
+        slot = _holder_alloc(sema_holders[idx]);
     }
     if (slot == NULL) {
         return;
@@ -62,12 +62,12 @@ static void __semaphore_track_down(int idx, pcb_t *task)
     slot->count++;
 }
 
-static void __semaphore_track_up(int idx, pcb_t *task)
+static void _semaphore_track_up(int idx, pcb_t *task)
 {
     if (idx < 0 || idx >= SEMAPHORE_NUM || task == NULL) {
         return;
     }
-    sema_holder_entry_t *slot = __holder_find(sema_holders[idx], task);
+    sema_holder_entry_t *slot = _holder_find(sema_holders[idx], task);
     if (slot == NULL || slot->count == 0) {
         return;
     }
@@ -83,7 +83,7 @@ void init_semaphores(void)
         list_init(&semaphores[i].wait_queue);
         semaphores[i].key = -1;
         semaphores[i].count = -1;
-        __holder_reset(sema_holders[i]);
+        _holder_reset(sema_holders[i]);
     }
 }
 
@@ -112,7 +112,7 @@ int do_semaphore_init(int key, int init)
     list_init(&sema->wait_queue);
     sema->key = key;
     sema->count = init;
-    __holder_reset(sema_holders[empty_idx]);
+    _holder_reset(sema_holders[empty_idx]);
     return empty_idx;
 }
 
@@ -131,7 +131,7 @@ void do_semaphore_down(int sema_idx)
 
         if (sema->count > 0) {
             sema->count--;
-            __semaphore_track_down(sema_idx, current_running);
+            _semaphore_track_down(sema_idx, current_running);
             return;
         }
 
@@ -153,7 +153,7 @@ void do_semaphore_up(int sema_idx)
     }
 
     sema->count++;
-    __semaphore_track_up(sema_idx, current_running);
+    _semaphore_track_up(sema_idx, current_running);
     if (!list_empty(&sema->wait_queue)) {
         list_node_t *node = sema->wait_queue.next;
         do_unblock(node);
@@ -179,7 +179,7 @@ void do_semaphore_destroy(int sema_idx)
 
     sema->count = -1;
     sema->key = -1;
-    __holder_reset(sema_holders[sema_idx]);
+    _holder_reset(sema_holders[sema_idx]);
 }
 
 int semaphore_detach_blocked(pcb_t *task)
@@ -212,7 +212,7 @@ void semaphore_release_dead_owner(pcb_t *task)
     }
 
     for (int i = 0; i < SEMAPHORE_NUM; ++i) {
-        sema_holder_entry_t *slot = __holder_find(sema_holders[i], task);
+        sema_holder_entry_t *slot = _holder_find(sema_holders[i], task);
         if (slot == NULL || slot->count == 0) {
             continue;
         }

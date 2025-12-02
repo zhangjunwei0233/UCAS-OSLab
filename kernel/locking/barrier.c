@@ -6,7 +6,7 @@
 
 static barrier_t barriers[BARRIER_NUM];
 
-static int __remove_from_queue(list_head *queue, pcb_t *task)
+static int _remove_from_queue(list_head *queue, pcb_t *task)
 {
     if (queue == NULL || task == NULL) {
         return 0;
@@ -121,7 +121,7 @@ int barrier_detach_blocked(pcb_t *task)
         if (bar->key == -1 || bar->goal <= 0) {
             continue;
         }
-        if (__remove_from_queue(&bar->wait_queue, task)) {
+        if (_remove_from_queue(&bar->wait_queue, task)) {
             if (bar->arrived > 0) {
                 bar->arrived--;
             }

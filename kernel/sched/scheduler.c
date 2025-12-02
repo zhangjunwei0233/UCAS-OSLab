@@ -1,8 +1,48 @@
-#include <os/list.h>
 #include <os/sched.h>
-#include <os/sched_internal.h>
 #include <os/smp.h>
 #include <os/time.h>
+
+#include "sched_internal.h"
+
+static pcb_t *sched_idle_of(uint64_t hart)
+{
+    if (hart >= NR_CPUS) {
+        hart = 0;
+    }
+    return &pid0_pcb[hart];
+}
+
+int sched_is_idle_task(pcb_t *task)
+{
+    if (task == NULL) {
+        return 0;
+    }
+    for (int i = 0; i < NR_CPUS; ++i) {
+        if (task == &pid0_pcb[i]) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+pcb_t *sched_find_pcb(pid_t pid)
+{
+    if (pid <= 0) {
+        return NULL;
+    }
+
+    if (pid == 0) {
+        return &pid0_pcb[0];
+    }
+
+    for (int i = 0; i < NUM_MAX_TASK; ++i) {
+        if (pcb[i].pid == pid) {
+            return &pcb[i];
+        }
+    }
+
+    return NULL;
+}
 
 void do_scheduler(void)
 {

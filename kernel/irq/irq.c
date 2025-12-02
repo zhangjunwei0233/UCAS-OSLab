@@ -10,38 +10,7 @@
 handler_t irq_table[IRQC_COUNT];
 handler_t exc_table[EXCC_COUNT];
 
-static inline void clear_soft_pending(void)
-{
-    uint64_t mask = SIE_SSIE;
-    asm volatile("csrc sip, %0" : : "r"(mask) : "memory");
-}
-
-void interrupt_helper(regs_context_t *regs, uint64_t stval, uint64_t scause)
-{
-    // TODO: [p2-task3] & [p2-task4] interrupt handler.
-    // call corresponding handler by the value of `scause`
-    if (scause >> 63) {  // Interrupt
-        irq_table[scause & 0x7fffffff](regs, stval, scause);
-    } else {  // Exception
-        exc_table[scause](regs, stval, scause);
-    }
-}
-
-void handle_irq_timer(regs_context_t *regs, uint64_t stval, uint64_t scause)
-{
-    // TODO: [p2-task4] clock interrupt handler.
-    // Note: use bios_set_timer to reset the timer and remember to reschedule
-    bios_set_timer(get_ticks() + TIMER_INTERVAL);
-    do_scheduler();
-}
-
-static void handle_irq_soft(regs_context_t *regs, uint64_t stval, uint64_t scause)
-{
-    (void)regs;
-    (void)stval;
-    (void)scause;
-    clear_soft_pending();
-}
+static void handle_irq_soft(regs_context_t *regs, uint64_t stval, uint64_t scause);
 
 /*
  * init_exception - populate the exception/interrupt dispatch tables.
@@ -74,6 +43,39 @@ void init_exception()
     irq_table[IRQC_U_EXT]   = handle_other;
     irq_table[IRQC_S_EXT]   = handle_other;
     irq_table[IRQC_M_EXT]   = handle_other;
+}
+
+void interrupt_helper(regs_context_t *regs, uint64_t stval, uint64_t scause)
+{
+    // [p2-task3] & [p2-task4] interrupt handler.
+    // call corresponding handler by the value of `scause`
+    if (scause >> 63) {  // Interrupt
+        irq_table[scause & 0x7fffffff](regs, stval, scause);
+    } else {  // Exception
+        exc_table[scause](regs, stval, scause);
+    }
+}
+
+void handle_irq_timer(regs_context_t *regs, uint64_t stval, uint64_t scause)
+{
+    // [p2-task4] clock interrupt handler.
+    // Note: use bios_set_timer to reset the timer and remember to reschedule
+    bios_set_timer(get_ticks() + TIMER_INTERVAL);
+    do_scheduler();
+}
+
+static inline void clear_soft_pending(void)
+{
+    uint64_t mask = SIE_SSIE;
+    asm volatile("csrc sip, %0" : : "r"(mask) : "memory");
+}
+
+static void handle_irq_soft(regs_context_t *regs, uint64_t stval, uint64_t scause)
+{
+    (void)regs;
+    (void)stval;
+    (void)scause;
+    clear_soft_pending();
 }
 
 void handle_other(regs_context_t *regs, uint64_t stval, uint64_t scause)
