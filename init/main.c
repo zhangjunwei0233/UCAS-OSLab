@@ -14,6 +14,7 @@
 #include <os/time.h>
 #include <os/smp.h>
 #include <os/init.h>
+#include <os/sched_internal.h>
 #include <screen.h>
 #include <printk.h>
 #include <type.h>
@@ -48,8 +49,6 @@ static void __init_jmptab(void)
     jmptab[SET_TIMER]       = (long (*)())set_timer;
     jmptab[READ_FDT]        = (long (*)())read_fdt;
     jmptab[MOVE_CURSOR]     = (long (*)())screen_move_cursor;
-    jmptab[SCREEN_WRITE]    = (long (*)())screen_write;
-    jmptab[SCREEN_REFLUSH]  = (long (*)())screen_reflush;
     jmptab[PRINT]           = (long (*)())printk;
     jmptab[YIELD]           = (long (*)())do_scheduler;
     jmptab[MUTEX_INIT]      = (long (*)())do_mutex_lock_init;
@@ -132,6 +131,7 @@ static void __setup_idle_pcbs(void)
             INIT_KERNEL_STACK + (2 * hart + 1) * PAGE_SIZE;
         idle->kernel_sp = pid0_stack[hart];
         idle->user_sp = (ptr_t)NULL;
+        idle->pgdir_pa = PGDIR_PA;
     }
 }
 
@@ -186,9 +186,6 @@ static void __boot_core_init(uint64_t hart)
     // Init system call table (0_0)
     init_syscall_table();
     printk("> [INIT] System call initialized successfully.\n");
-
-    // Start shell process
-    // do_exec("shell", 0, NULL);
 }
 
 static void __secondary_core_init(uint64_t hart)
@@ -196,21 +193,6 @@ static void __secondary_core_init(uint64_t hart)
     // Bind core to its idle process
     __bind_cpu_idle(hart);
 }
-
-/************************************************************/
-
-/*
- * Once a CPU core calls this function,
- * it will stop executing!
- */
-static void kernel_brake(void)
-{
-    disable_interrupt();
-    while (1)
-        __asm__ volatile("wfi");
-}
-
-/************************************************************/
 
 int main(void)
 {
@@ -239,22 +221,11 @@ int main(void)
         // [p4-task1] Release temp map
         PTE *pgdir = (PTE *)pa2kva(PGDIR_PA);
         unmap_large_page_range(pgdir, 0x50000000lu, 0x51000000lu);
+
+        // Start shell process
+        do_exec("shell", 0, NULL);
     }
-    /*
-     * Just start kernel with VM and print this string
-     * in the first part of task 1 of project 4.
-     * NOTE: if you use SMP, then every CPU core should call
-     *  `kernel_brake()` to stop executing!
-     */
-    if (hart == 0) {
-        screen_move_cursor(0, 10);
-    } else {
-        screen_move_cursor(0, 11);
-    }
-    printk("> [INIT] CPU #%u has entered kernel with VM!\n",
-            (unsigned int)get_current_cpu_id());
-    // TODO: [p4-task1 cont.] remove the brake and continue to start user processes.
-    kernel_brake();
+
 
     while (1) {
         // If you do non-preemptive scheduling, it's used to surrender control

@@ -35,11 +35,7 @@
 #define MEM_SIZE 32
 #define PAGE_SIZE 4096 // 4K
 #define INIT_KERNEL_STACK 0xffffffc052000000
-// #define INIT_USER_STACK 0x52500000
-#define KERNEL_STACK_PAGES_PER_HART 2
-#define FREEMEM_KERNEL \
-    (INIT_KERNEL_STACK + NR_CPUS * KERNEL_STACK_PAGES_PER_HART * PAGE_SIZE)
-// #define FREEMEM_USER INIT_USER_STACK
+#define FREEMEM_KERNEL (INIT_KERNEL_STACK + PAGE_SIZE)
 
 /* Rounding; only works for n = power of two */
 #define ROUND(a, n)     (((((uint64_t)(a))+(n)-1)) & ~((n)-1))
@@ -58,12 +54,14 @@ extern ptr_t allocLargePage(int numPage);
 #else
 // NOTE: A/C-core
 #define USER_STACK_ADDR 0xf00010000
+#define USER_STACK_PAGES 2
 #endif
 
 // TODO [P4-task1] */
 extern void* kmalloc(size_t size);
 extern void share_pgtable(uintptr_t dest_pgdir, uintptr_t src_pgdir);
 extern uintptr_t alloc_page_helper(uintptr_t va, uintptr_t pgdir);
+extern void unmap_user_page(PTE *pgdir, uintptr_t va);
 
 // TODO [P4-task4]: shm_page_get/dt */
 uintptr_t shm_page_get(int key);

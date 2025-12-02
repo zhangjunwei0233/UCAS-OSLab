@@ -2,11 +2,9 @@
 #include <os/irq.h>
 #include <os/time.h>
 #include <os/sched.h>
-#include <os/string.h>
 #include <os/kernel.h>
 #include <printk.h>
 #include <assert.h>
-#include <screen.h>
 #include <csr.h>
 
 handler_t irq_table[IRQC_COUNT];

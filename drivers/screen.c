@@ -4,10 +4,12 @@
 #include <os/sched.h>
 #include <os/irq.h>
 #include <os/kernel.h>
+#include <os/uaccess.h>
 
 #define SCREEN_WIDTH    80
 #define SCREEN_HEIGHT   50
 #define SCREEN_LOC(x, y) ((y) * SCREEN_WIDTH + (x))
+#define USER_PRINT_MAX  256
 
 /* screen buffer */
 char new_screen[SCREEN_HEIGHT * SCREEN_WIDTH] = {0};
@@ -117,6 +119,21 @@ void screen_write(char *buff)
     {
         screen_write_ch(buff[i]);
     }
+}
+
+long screen_write_user(const char *user_buf)
+{
+    if (user_buf == NULL) {
+        return -1;
+    }
+
+    char kbuf[USER_PRINT_MAX];
+    if (copy_user_string(user_buf, kbuf, sizeof(kbuf)) != 0) {
+        return -1;
+    }
+
+    screen_write(kbuf);
+    return (long)strlen(kbuf);
 }
 
 /*

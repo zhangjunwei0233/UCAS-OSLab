@@ -105,11 +105,17 @@ kernel PTs.
 - 0x5020_0000 ~ 0x5100_0000: Kernel data/code
     - 0x5020_0000 ~ 0x5020_2000: temp stack for booting (`start.S`)
     - 0x5020_2000 ~ 0x5050_0000: Kernel code (`bootblock.S`)
-    - 0x5050_0000 ~     ...    : Kernel stacks (`head.S`)
+    - 0x5050_0000 ~     ...    : Kernel stack for idle processes (`head.S`)
 - 0x5100_0000 ~ 0x5200_0000: Kernel's Page Tables
 - 0x5200_0000 ~ 0x6000_0000: Reserved for dynamic allocation (user program)
 
 ### Project Virtual memory layout
+
+For user stack, virtual mem should look like this:
+
+0x10000  ~      ...     : code and data
+   ...   ~ 0xf_0001_0000: Stack top
+
 
 ### Project VM addr mappings
 
@@ -128,6 +134,9 @@ Kernel vaddr mappings: `arch/riscv/kernel/boot.c:setup_vm()`
       `> [INIT] CPU #i has entered kernel with VM!` banner.  Once both harts have
       switched to their high stacks and read the boot info, `init/main.c`
       finally unmaps this range.
+4. 0x5200_0000 ~ ...: (This part is mapped only in user processes)
+    - mapped to user processes to store user process PTs, program image and User/Kernel stack. (`include/os/mm.h`)
+
 ### Boot process
 
 Before enabling VM
@@ -152,3 +161,25 @@ After enabling VM
     - built the early kernel page table in `boot.c` and enabled Sv39 on hart0/secondaries so the kernel text/data window (0xffffffc050000000–0xffffffc060000000) permanently maps physical 0x5000_0000–0x6000_0000.
 - [x] Kernel init & temporary mapping teardown
     - `init/main.c` drops the low 0x5000_0000–0x5100_0000 identity map after all harts are online
+
+## Task 1 continue: run user programs using VM
+
+### User process creation
+
+### Tasks finished
+
+- [x] Per-process memory allocator + helper APIs
+    - Finish `kernel/mm/mm.c` to hand out/fold back 4 KB physical pages carved from `FREEMEM_KERNEL`.
+    - Keep simple bookkeeping (free list) so exit/kill can release user text/data/stack pages later.
+- [x] Upgrade `do_exec()` to correctly work with VM.
+    - Extend PCB to track its root page table PA.
+    - Add handler `mm/cross_proc.c` to copy task img into newly created Process's user space.
+    - And rework `load_task_img()` to create map and copy img to new Process's user space.
+    - Allocate seperate kernel & user stack for new process. User stack top is 0xf0001000 in VM.
+- [x] scheduler sets up new task's `satp` before each process switch.
+- [x] Process releases Page Table mappings on terminate.
+- [x] Upgrade `pthread_create()` to correctly work with VM.
+    - store each thread's stack top inside the process's VM in different address.
+- [x] User access helpers & console syscall
+    - Added `copy_from_user`/`copy_to_user`/`copy_user_string` in `kernel/mm/uaccess.c` so the kernel can safely touch user pages by temporarily asserting `SR_SUM`.
+    - route `SYSCALL_WRITE` through `screen_write_user()` which copies the user buffer into a bounded kernel scratch area first.

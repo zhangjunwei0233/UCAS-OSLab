@@ -39,6 +39,8 @@ void screen_reflush(void);
 /* screen write string */
 void screen_write(char *buff);
 
+long screen_write_user(const char *user_buf);
+
 /* move cursor int (x,y) */
 void screen_move_cursor(int x, int y);
 

@@ -16,8 +16,6 @@ typedef enum {
     SET_TIMER,
     READ_FDT,
     MOVE_CURSOR,
-    SCREEN_WRITE,
-    SCREEN_REFLUSH,
     PRINT,
     YIELD,
     MUTEX_INIT,

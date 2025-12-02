@@ -95,6 +95,9 @@ typedef struct pcb
     /* Last hart id that executed this task (NR_CPUS when never scheduled) */
     uint64_t last_hart;
 
+    /* Page Table physical address */
+    uintptr_t pgdir_pa;
+
 } pcb_t;
 
 /* ready queue to run */

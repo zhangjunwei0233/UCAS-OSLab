@@ -22,7 +22,7 @@ void init_syscall_table(void)
     syscall[SYSCALL_THREAD_JOIN]  = (long (*)())do_thread_join;
     syscall[SYSCALL_THREAD_EXIT]  = (long (*)())do_thread_exit;
     syscall[SYSCALL_YIELD]        = (long (*)())do_scheduler;
-    syscall[SYSCALL_WRITE]        = (long (*)())screen_write;
+    syscall[SYSCALL_WRITE]        = (long (*)())screen_write_user;
     syscall[SYSCALL_READCH]       = (long (*)())bios_getchar;
     syscall[SYSCALL_CURSOR]       = (long (*)())screen_move_cursor;
     syscall[SYSCALL_REFLUSH]      = (long (*)())screen_reflush;

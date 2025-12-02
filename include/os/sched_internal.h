@@ -10,7 +10,9 @@ pcb_t *sched_idle_of(uint64_t hart);
 int sched_is_idle_task(pcb_t *task);
 pcb_t *sched_find_pcb(pid_t pid);
 pcb_t *sched_alloc_pcb(void);
-void sched_release_task_stack(pcb_t *task);
 void sched_terminate_task(pcb_t *task);
+void sched_release_address_space(pcb_t *task);
+void sched_activate_satp(pcb_t *task);
+ptr_t sched_map_thread_stack(pcb_t *task);
 
 #endif /* OS_SCHED_INTERNAL_H_ */

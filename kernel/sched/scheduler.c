@@ -50,10 +50,11 @@ void do_scheduler(void)
     next->status = TASK_RUNNING;
     next->last_hart = hart_id;
 
+    sched_activate_satp(next);
+
     if (next == prev) {
         return;
     }
-
     switch_to(prev, next);
 }
 
