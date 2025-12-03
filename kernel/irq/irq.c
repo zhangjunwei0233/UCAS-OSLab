@@ -9,6 +9,7 @@
 #include <assert.h>
 #include <csr.h>
 #include <os/debug_log.h>
+#include <os/vm_manager.h>
 
 /*=========================================================================*/
 // Global handlers
@@ -146,7 +147,22 @@ static void handle_page_fault(regs_context_t *reg, uint64_t stval, uint64_t scau
         return;
     }
 
-    uintptr_t kva = alloc_page_helper(bad_va, pgdir);
+    PTE *pte = get_user_pte(pgdir, bad_va, 1);
+    if (pte == NULL) {
+        page_fault_kill(reg, bad_va, scause, "pte walk failed");
+        return;
+    }
+
+    if (get_attribute(*pte, _PAGE_SOFT) &&
+        !get_attribute(*pte, _PAGE_PRESENT)) {  // Page swapped out
+        if (vm_swap_in_page(task->vm_space, bad_va, pte) != 0) {
+            page_fault_kill(reg, bad_va, scause, "swap-in failed");
+            return;
+        }
+        return;
+    }
+
+    uintptr_t kva = alloc_page_helper(bad_va, pgdir); // Page not Allocated
     if (kva == 0) {
         page_fault_kill(reg, bad_va, scause, "alloc_page_helper failed");
         return;

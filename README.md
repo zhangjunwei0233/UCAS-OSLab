@@ -193,3 +193,29 @@ After enabling VM
         program the PTE with user RWX permissions, flush the single-page TLB entry, and resume the process.
     - Guarded the handler with sanity checks (canonical user VA, valid page table).
     - kill the offending task through the normal scheduler path when allocation fails.
+
+## Task 3: Swap Mechanism and Page Replacement
+
+
+### Tasks finished
+
+- [x] Address-space tracker & per-space metadata
+    - Added `vm_space_t` descriptors referenced by every PCB (shared by threads) to record the root pgdir physical address,
+        refcount, and the list of user pages (`vm_page_record_t`).
+    - `vm_space_put()` now owns page-table teardown so only canonical user entries are reclaimed and the root pgdir is released
+        once the last thread exits.
+- [x] Resident-page budget and eviction queue
+    - Every user page allocation runs through `vm_track_page_alloc()` so the kernel knows who owns each VPN, its current KVA,
+        and (if swapped) which SD slot backs it.
+    - A global LRU list plus `CONFIG_VM_RESIDENT_LIMIT` keeps at most N frames resident; when the budget is exhausted `vm_swap_out_one()`
+    writes a victim page to SD and encodes the slot ID in the PTE’s software bits.
+- [x] Swap-in path wired into the fault handler
+    - Page faults now probe the leaf PTE: if `_PAGE_SOFT` is set without `_PAGE_PRESENT`, `vm_swap_in_page()` allocates a fresh frame
+        (evicting another victim if needed), reads the page back from SD, restores the normal RWX flags, and flushes the
+        TLB before resuming user code.
+- [x] SD-backed swap slots
+    - Reserve swap slots at SD block `0x20000` (8 sectors per 4 KB page). The `image` rule now automatically appends 64 MB of zeroes
+        via `dd if=/dev/zero of=image oflag=append conv=notrunc bs=512MB count=1` so QEMU swap I/O always lands inside the disk image.
+- [x] Swap stress regression
+    - Added `test/test_project4/test_swap.c`, which touches hundreds of pages starting at `0x20000000`, verifies data patterns after eviction,
+    and can be tuned via `exec swap_stress <pages> &` to exercise the replacement policy under heavier loads.

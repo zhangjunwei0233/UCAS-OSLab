@@ -29,6 +29,7 @@
 #include <type.h>
 #include <os/smp.h>
 #include <pgtable.h>
+#include <os/vmspace.h>
 
 #define MAP_KERNEL 1
 #define MAP_USER 2
@@ -60,6 +61,7 @@ extern ptr_t allocLargePage(int numPage);
 // TODO [P4-task1] */
 extern void* kmalloc(size_t size);
 extern void share_pgtable(uintptr_t dest_pgdir, uintptr_t src_pgdir);
+extern PTE *get_user_pte(uintptr_t pgdir, uintptr_t va, int create);
 extern uintptr_t alloc_page_helper(uintptr_t va, uintptr_t pgdir);
 extern void unmap_user_page(PTE *pgdir, uintptr_t va);
 

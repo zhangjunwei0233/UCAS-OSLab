@@ -31,6 +31,7 @@
 
 #include <type.h>
 #include <os/list.h>
+#include <os/vmspace.h>
 
 #define NUM_MAX_TASK 16
 
@@ -97,6 +98,7 @@ typedef struct pcb
 
     /* Page Table physical address */
     uintptr_t pgdir_pa;
+    vm_space_t *vm_space;
 
 } pcb_t;
 

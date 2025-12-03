@@ -10,6 +10,7 @@
 #include <os/loader.h>
 #include <pgtable.h>
 #include <os/debug_log.h>
+#include <os/vm_manager.h>
 
 #include "sched_internal.h"
 
@@ -31,26 +32,6 @@ extern void ret_from_exception(void);
 /*===========================================================*/
 // Helpers
 /*===========================================================*/
-
-/*
- * Check if a PTE could be freed on process kill
- *
- * Becuase user programs share the same L2/L3 tables with kernel,
- * freeing them will cause page faults.
- * So only mappings inside User Space (39-bit vaddr that start with 0)
- * are safe to free
- */
-static inline int sched_should_free_pgdir_entry(int index, PTE entry)
-{
-    uint64_t user_mask = 1ull << (PPN_BITS - 1);
-    if ((index & user_mask) != 0) {
-        return 0;
-    }
-    if (!get_attribute(entry, _PAGE_USER)) {
-        return 0;
-    }
-    return 1;
-}
 
 static void _release_waiters(pcb_t *task)
 {
@@ -203,82 +184,6 @@ static ptr_t setup_user_stack(uintptr_t pgdir, ptr_t user_stack_top,
     return sp;
 }
 
-// Free VM Mapping on exit
-static void free_user_l3_table(PTE *pte)
-{
-    if (pte == NULL) {
-        return;
-    }
-    for (int i = 0; i < NUM_PTE_ENTRY; ++i) {
-        if (pte[i] == 0) {
-            continue;
-        }
-        uintptr_t pa = get_pa(pte[i]);
-        uintptr_t kva = (uintptr_t)pa2kva(pa);
-        freePage(kva);
-        pte[i] = 0;
-    }
-    freePage((ptr_t)pte);
-}
-
-static void free_user_l2_table(PTE *pmd)
-{
-    if (pmd == NULL) {
-        return;
-    }
-    for (int i = 0; i < NUM_PTE_ENTRY; ++i) {
-        PTE entry = pmd[i];
-        if (entry == 0) {
-            continue;
-        }
-        if (get_attribute(entry, _PAGE_READ | _PAGE_WRITE | _PAGE_EXEC)) {
-            uintptr_t kva = (uintptr_t)pa2kva(get_pa(entry));
-            freePage(kva);
-            pmd[i] = 0;
-            continue;
-        }
-        PTE *pte = (PTE *)pa2kva(get_pa(entry));
-        free_user_l3_table(pte);
-        pmd[i] = 0;
-    }
-    freePage((ptr_t)pmd);
-}
-
-/* Release the whole VM mapping of a process */
-static void sched_release_address_space(pcb_t *task)
-{
-    if (task == NULL) {
-        return;
-    }
-
-    if (task->pgdir_pa == 0 || task->pgdir_pa == PGDIR_PA) {
-        return;
-    }
-
-    PTE *pgdir = (PTE *)pa2kva(task->pgdir_pa);
-    for (int i = 0; i < NUM_PTE_ENTRY; ++i) {
-        PTE entry = pgdir[i];
-        if (entry == 0) {
-            continue;
-        }
-        if (!sched_should_free_pgdir_entry(i, entry)) {
-            continue;
-        }
-        if (get_attribute(entry, _PAGE_READ | _PAGE_WRITE | _PAGE_EXEC)) {
-            uintptr_t kva = (uintptr_t)pa2kva(get_pa(entry));
-            freePage(kva);
-            pgdir[i] = 0;
-            continue;
-        }
-        PTE *pmd = (PTE *)pa2kva(get_pa(entry));
-        free_user_l2_table(pmd);
-        pgdir[i] = 0;
-    }
-
-    freePage(pa2kva(task->pgdir_pa));
-    task->pgdir_pa = 0;
-}
-
 // Activate satp on switch
 void sched_activate_satp(pcb_t *task)
 {
@@ -301,7 +206,11 @@ void sched_terminate_task(pcb_t *task)
 
     task->status = TASK_EXITED;
     lock_release_dead_owner(task);
-    sched_release_address_space(task);
+    if (task->vm_space != NULL) {
+        vm_space_put(task->vm_space);
+        task->vm_space = NULL;
+        task->pgdir_pa = 0;
+    }
     _release_waiters(task);
 }
 
@@ -341,6 +250,8 @@ pid_t do_exec(char *name, int argc, char *argv[])
         return -1;
     }
 
+    vm_space_t *vm_space = NULL;
+
     // Try to allocate memory for kernel stack and user PTs
     ptr_t kernel_stack_base = allocPage(1);
     ptr_t user_pgdir = allocPage(1);
@@ -359,14 +270,23 @@ pid_t do_exec(char *name, int argc, char *argv[])
     // Copy kernel's highest level PT to user PT
     share_pgtable(user_pgdir, (uintptr_t)pa2kva(PGDIR_PA));
 
-    // Try to load task image
-    uint64_t entry = 0;
-    if (load_task_img(kname, (uintptr_t)user_pgdir, &entry) < 0) {
-        EXEC_LOG("do_exec: load_task_img failed for %s\n", kname);
+    // Create a VM space to track VM mappings
+    vm_space = vm_space_create(kva2pa(user_pgdir));
+    if (vm_space == NULL) {
         freePage(kernel_stack_base);
         freePage(user_pgdir);
         memset(new_task, 0, sizeof(pcb_t));
         return -1;
+    }
+    new_task->vm_space = vm_space;
+    new_task->pgdir_pa = vm_space->pgdir_pa;
+    new_task->pid = process_id++;
+
+    // Try to load task image
+    uint64_t entry = 0;
+    if (load_task_img(kname, (uintptr_t)user_pgdir, &entry) < 0) {
+        EXEC_LOG("do_exec: load_task_img failed for %s\n", kname);
+        goto fail_exec;
     }
 
     // Try to allocate space for user stack
@@ -374,10 +294,7 @@ pid_t do_exec(char *name, int argc, char *argv[])
         uintptr_t va = USER_STACK_ADDR - i * PAGE_SIZE;
         if (alloc_page_helper(va, (uintptr_t)user_pgdir) == 0) {
             EXEC_LOG("do_exec: stack page alloc failed pid=%d\n", new_task->pid);
-            freePage(kernel_stack_base);
-            freePage(user_pgdir);
-            memset(new_task, 0, sizeof(pcb_t));
-            return -1;
+            goto fail_exec;
         }
     }
 
@@ -387,7 +304,6 @@ pid_t do_exec(char *name, int argc, char *argv[])
 
     new_task->kernel_stack_base = kernel_stack_base;
     new_task->user_stack_base = 0;
-    new_task->pid = process_id++;
     new_task->status = TASK_READY;
     new_task->cursor_x = 0;
     new_task->cursor_y = 0;
@@ -398,7 +314,6 @@ pid_t do_exec(char *name, int argc, char *argv[])
     }
     new_task->affinity_mask = inherit_mask;
     new_task->last_hart = NR_CPUS;
-    new_task->pgdir_pa = kva2pa(user_pgdir);
 
     // Initialize user stack (pass parameters)
     reg_t arg0 = 0, arg1 = 0;
@@ -407,10 +322,7 @@ pid_t do_exec(char *name, int argc, char *argv[])
                                           &arg0, &arg1);
     if (user_init_sp == 0) {
         EXEC_LOG("do_exec: setup_user_stack failed pid=%d\n", new_task->pid);
-        freePage(kernel_stack_base);
-        freePage(user_pgdir);
-        memset(new_task, 0, sizeof(pcb_t));
-        return -1;
+        goto fail_exec;
     }
 
     // Initialized pcb stack for process switch & context restore
@@ -420,6 +332,20 @@ pid_t do_exec(char *name, int argc, char *argv[])
     // Insert into Ready queue
     list_add_tail(&new_task->list, &ready_queue);
     return new_task->pid;
+
+fail_exec:
+    if (kernel_stack_base != 0) {
+        freePage(kernel_stack_base);
+    }
+    if (vm_space != NULL) {
+        vm_space_put(vm_space);
+        new_task->vm_space = NULL;
+        new_task->pgdir_pa = 0;
+    } else if (user_pgdir != 0) {
+        freePage(user_pgdir);
+    }
+    memset(new_task, 0, sizeof(pcb_t));
+    return -1;
 }
 
 void do_exit(void)
@@ -614,11 +540,19 @@ pid_t do_thread_create(ptr_t entry_point, ptr_t arg)
     new_task->affinity_mask = mask;
     new_task->last_hart = NR_CPUS;
     new_task->pgdir_pa = current_running->pgdir_pa;
+    new_task->vm_space = current_running->vm_space;
+    if (new_task->vm_space != NULL) {
+        vm_space_get(new_task->vm_space);
+    }
 
     // Try to allocate a seperate User stack
     ptr_t user_stack_top = sched_map_thread_stack(new_task);
     if (user_stack_top == 0) {
         freePage(kernel_stack_base);
+        if (new_task->vm_space != NULL) {
+            vm_space_put(new_task->vm_space);
+            new_task->vm_space = NULL;
+        }
         memset(new_task, 0, sizeof(pcb_t));
         DEBUG_LOG("thread", "do_thread_create user stack alloc failed pid=%d\n",
                   new_task->pid);

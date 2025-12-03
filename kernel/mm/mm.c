@@ -1,6 +1,11 @@
 #include <os/mm.h>
 #include <os/string.h>
 #include <os/debug_log.h>
+#include <os/vm_manager.h>
+
+/*==========================================================*/
+// Physical Memory allocation/recollection
+/*==========================================================*/
 
 // Use a List to chain freed pages
 typedef struct free_page
@@ -80,7 +85,8 @@ void *kmalloc(size_t size)
 }
 
 /*==========================================================*/
-
+// Page Table Creation/Locating/Release
+/*==========================================================*/
 
 /*
  * this is used for mapping kernel virtual address into user page table
@@ -96,6 +102,60 @@ void share_pgtable(uintptr_t dest_pgdir, uintptr_t src_pgdir)
     memcpy((void *)dest_pgdir, (void *)src_pgdir, PAGE_SIZE);
 }
 
+/*
+ * Create/Locate a user VA's PTE
+ *
+ * This funtion only Locates/Create the PTE of the user VA,
+ * it does NOT setup this PTE (doesn't map this VA to any
+ * physical Page Frame).
+ */
+PTE *get_user_pte(uintptr_t pgdir, uintptr_t va, int create)
+{
+    if (pgdir == 0) {
+        return NULL;
+    }
+
+    // Parse VPN
+    PTE *pgdir_base = (PTE *)pgdir;
+    uint64_t vpn2 = (va & VA_MASK) >>
+                    (NORMAL_PAGE_SHIFT + PPN_BITS + PPN_BITS);
+    uint64_t vpn1 = (va >> (NORMAL_PAGE_SHIFT + PPN_BITS)) &
+                    (NUM_PTE_ENTRY - 1);
+    uint64_t vpn0 = (va >> NORMAL_PAGE_SHIFT) & (NUM_PTE_ENTRY - 1);
+
+    // Try to locate pmd, create one if missing
+    if (pgdir_base[vpn2] == 0) {
+        if (!create) {
+            return NULL;
+        }
+        ptr_t new_pmd = allocPage(1);
+        if (new_pmd == 0) {
+            DEBUG_LOG("mm", "get_user_pte: failed to alloc L2 for va=0x%lx\n", va);
+            return NULL;
+        }
+        set_pfn(&pgdir_base[vpn2], kva2pa(new_pmd) >> NORMAL_PAGE_SHIFT);
+        set_attribute(&pgdir_base[vpn2], _PAGE_PRESENT);
+    }
+    PTE *pmd = (PTE *)pa2kva(get_pa(pgdir_base[vpn2]));
+
+    // Try to locate pte, create one if missing
+    if (pmd[vpn1] == 0) {
+        if (!create) {
+            return NULL;
+        }
+        ptr_t new_pte = allocPage(1);
+        if (new_pte == 0) {
+            DEBUG_LOG("mm", "get_user_pte: failed to alloc L3 for va=0x%lx\n", va);
+            return NULL;
+        }
+        set_pfn(&pmd[vpn1], kva2pa(new_pte) >> NORMAL_PAGE_SHIFT);
+        set_attribute(&pmd[vpn1], _PAGE_PRESENT);
+    }
+    PTE *pte = (PTE *)pa2kva(get_pa(pmd[vpn1]));
+
+    return &pte[vpn0];
+}
+
 /* allocate physical page for `va`, mapping it into `pgdir`,
    return the kernel virtual address for the page
    */
@@ -105,49 +165,43 @@ uintptr_t alloc_page_helper(uintptr_t va, uintptr_t pgdir)
         return 0;
     }
 
-    PTE *pgdir_base = (PTE *)pgdir;
-    uint64_t vpn2 = (va & VA_MASK) >>
-                    (NORMAL_PAGE_SHIFT + PPN_BITS + PPN_BITS);
-    uint64_t vpn1 = (va >> (NORMAL_PAGE_SHIFT + PPN_BITS)) &
-                    (NUM_PTE_ENTRY - 1);
-    uint64_t vpn0 = (va >> NORMAL_PAGE_SHIFT) & (NUM_PTE_ENTRY - 1);
+    PTE *pte = get_user_pte(pgdir, va, 1);
+    if (pte == NULL) {
+        return 0;
+    }
 
-    if (pgdir_base[vpn2] == 0) {
-        ptr_t new_pmd = allocPage(1);
-        if (new_pmd == 0) {
-            DEBUG_LOG("mm", "alloc_page_helper: failed to alloc L2 for va=0x%lx\n", va);
-            return 0;
+    if (*pte != 0) {  // PTE contains info
+        if (get_attribute(*pte, _PAGE_PRESENT)) {  // Page already present
+            return pa2kva(get_pa(*pte));
         }
-        set_pfn(&pgdir_base[vpn2], kva2pa(new_pmd) >> NORMAL_PAGE_SHIFT);
-        set_attribute(&pgdir_base[vpn2], _PAGE_PRESENT);
-    }
-    PTE *pmd = (PTE *)pa2kva(get_pa(pgdir_base[vpn2]));
-
-    if (pmd[vpn1] == 0) {
-        ptr_t new_pte = allocPage(1);
-        if (new_pte == 0) {
-            DEBUG_LOG("mm", "alloc_page_helper: failed to alloc L3 for va=0x%lx\n", va);
-            return 0;
-        }
-        set_pfn(&pmd[vpn1], kva2pa(new_pte) >> NORMAL_PAGE_SHIFT);
-        set_attribute(&pmd[vpn1], _PAGE_PRESENT);
-    }
-    PTE *pte = (PTE *)pa2kva(get_pa(pmd[vpn1]));
-
-    if (pte[vpn0] != 0) {  // Already mapped to a pysical page frame
-        return pa2kva(get_pa(pte[vpn0]));
+        // Swapped out page; caller should handle fault path.
+        return 0;
     }
 
+    if (vm_ensure_page_budget() != 0) {
+        DEBUG_LOG("mm", "alloc_page_helper: no resident budget for va=0x%lx\n",
+                  va);
+        return 0;
+    }
+
+    // Allocate physical memory and setup PTE
     ptr_t new_page = allocPage(1);
     if (new_page == 0) {
         DEBUG_LOG("mm", "alloc_page_helper: failed to alloc leaf page for va=0x%lx\n", va);
         return 0;
     }
 
-    set_pfn(&pte[vpn0], kva2pa(new_page) >> NORMAL_PAGE_SHIFT);
-    set_attribute(&pte[vpn0],
+    set_pfn(pte, kva2pa(new_page) >> NORMAL_PAGE_SHIFT);
+    set_attribute(pte,
                   _PAGE_PRESENT | _PAGE_READ | _PAGE_WRITE | _PAGE_EXEC |
                       _PAGE_USER | _PAGE_ACCESSED | _PAGE_DIRTY);
+
+    // Track this allocation
+    vm_space_t *space = vm_space_lookup(kva2pa(pgdir));
+    if (space != NULL) {
+        vm_track_page_alloc(space, ROUNDDOWN(va, PAGE_SIZE), new_page);
+    }
+
     return new_page;
 }
 
@@ -175,7 +229,12 @@ void unmap_user_page(PTE *pgdir, uintptr_t va)
         return;
     }
 
+    // Untrack the mapping and free the page
     uintptr_t kva = (uintptr_t)pa2kva(get_pa(pte[vpn0]));
+    vm_space_t *space = vm_space_lookup(kva2pa((uintptr_t)pgdir));
+    if (space != NULL) {
+        vm_track_forget(space, va);
+    }
     freePage(kva);
     pte[vpn0] = 0;
 }
