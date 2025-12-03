@@ -285,6 +285,11 @@ int vprintk(const char *fmt, va_list _va)
     return _vprint(fmt, _va, _output_wrapper);
 }
 
+int vprintl(const char *fmt, va_list _va)
+{
+    return _vprint(fmt, _va, bios_logging);
+}
+
 int printk(const char *fmt, ...)
 {
     int ret = 0;
@@ -315,7 +320,7 @@ int printl(const char *fmt, ...)
     va_list va;
 
     va_start(va, fmt);
-    ret = _vprint(fmt, va, bios_logging);
+    ret = vprintl(fmt, va);
     va_end(va);
 
     return ret;

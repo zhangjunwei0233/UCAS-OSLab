@@ -2,14 +2,22 @@
 #include <os/irq.h>
 #include <os/time.h>
 #include <os/sched.h>
+#include <os/mm.h>
 #include <os/kernel.h>
+#include <os/smp.h>
 #include <printk.h>
 #include <assert.h>
 #include <csr.h>
+#include <os/debug_log.h>
+
+/*=========================================================================*/
+// Global handlers
+/*=========================================================================*/
 
 handler_t irq_table[IRQC_COUNT];
 handler_t exc_table[EXCC_COUNT];
 
+static void handle_page_fault(regs_context_t *reg, uint64_t stval, uint64_t scause);
 static void handle_irq_soft(regs_context_t *regs, uint64_t stval, uint64_t scause);
 
 /*
@@ -27,9 +35,9 @@ void init_exception()
     exc_table[EXCC_LOAD_ACCESS]      = handle_other;
     exc_table[EXCC_STORE_ACCESS]     = handle_other;
     exc_table[EXCC_SYSCALL]          = handle_syscall;
-    exc_table[EXCC_INST_PAGE_FAULT]  = handle_other;
-    exc_table[EXCC_LOAD_PAGE_FAULT]  = handle_other;
-    exc_table[EXCC_STORE_PAGE_FAULT] = handle_other;
+    exc_table[EXCC_INST_PAGE_FAULT]  = handle_page_fault;
+    exc_table[EXCC_LOAD_PAGE_FAULT]  = handle_page_fault;
+    exc_table[EXCC_STORE_PAGE_FAULT] = handle_page_fault;
 
 
     /* [p2-task4] initialize irq_table */
@@ -56,13 +64,22 @@ void interrupt_helper(regs_context_t *regs, uint64_t stval, uint64_t scause)
     }
 }
 
+/*=========================================================================*/
+// Timer irq handler
+/*=========================================================================*/
+
 void handle_irq_timer(regs_context_t *regs, uint64_t stval, uint64_t scause)
 {
     // [p2-task4] clock interrupt handler.
     // Note: use bios_set_timer to reset the timer and remember to reschedule
     bios_set_timer(get_ticks() + TIMER_INTERVAL);
     do_scheduler();
+
 }
+
+/*=========================================================================*/
+// Soft irq handler
+/*=========================================================================*/
 
 static inline void clear_soft_pending(void)
 {
@@ -77,6 +94,71 @@ static void handle_irq_soft(regs_context_t *regs, uint64_t stval, uint64_t scaus
     (void)scause;
     clear_soft_pending();
 }
+
+/*=========================================================================*/
+// Page Fault exc handler
+/*=========================================================================*/
+
+/* Check if a faulting VA is from user space */
+static inline int page_fault_is_user_addr(uintptr_t addr)
+{
+    return (addr & ~VA_MASK) == 0;
+}
+
+/* If page fault handler fails, kill the process */
+static void page_fault_kill(regs_context_t *regs, uintptr_t bad_va,
+                            uint64_t scause, const char *reason)
+{
+    DEBUG_LOG("pf", "%s (va=0x%lx scause=0x%lx)\n", reason, bad_va, scause);
+    if (current_running == NULL || current_running->pid == 0) {
+        handle_other(regs, bad_va, scause);
+        return;
+    }
+    current_running->status = TASK_KILLED;
+    do_scheduler();
+}
+
+static void handle_page_fault(regs_context_t *reg, uint64_t stval, uint64_t scause)
+{
+    uintptr_t bad_va = stval;
+    pcb_t *task = current_running;
+
+    // Page Fault should Not occur in Kernel Space
+    if (task == NULL || task->pid == 0) {
+        page_fault_kill(reg, bad_va, scause, "kernel page fault");
+        return;
+    }
+
+    // Page Fault should only come from User Space
+    if (!page_fault_is_user_addr(bad_va)) {
+        page_fault_kill(reg, bad_va, scause, "non-user address");
+        return;
+    }
+
+    if (task->pgdir_pa == 0) {
+        page_fault_kill(reg, bad_va, scause, "missing user pgdir");
+        return;
+    }
+
+    uintptr_t pgdir = (uintptr_t)pa2kva(task->pgdir_pa);
+    if (pgdir == 0) {
+        page_fault_kill(reg, bad_va, scause, "invalid pgdir mapping");
+        return;
+    }
+
+    uintptr_t kva = alloc_page_helper(bad_va, pgdir);
+    if (kva == 0) {
+        page_fault_kill(reg, bad_va, scause, "alloc_page_helper failed");
+        return;
+    }
+
+    uintptr_t flush_va = ROUNDDOWN(bad_va, PAGE_SIZE);
+    local_flush_tlb_page(flush_va);
+}
+
+/*=========================================================================*/
+// Default handler (panics)
+/*=========================================================================*/
 
 void handle_other(regs_context_t *regs, uint64_t stval, uint64_t scause)
 {

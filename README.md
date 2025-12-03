@@ -183,3 +183,13 @@ After enabling VM
 - [x] User access helpers & console syscall
     - Added `copy_from_user`/`copy_to_user`/`copy_user_string` in `kernel/mm/uaccess.c` so the kernel can safely touch user pages by temporarily asserting `SR_SUM`.
     - route `SYSCALL_WRITE` through `screen_write_user()` which copies the user buffer into a bounded kernel scratch area first.
+
+## Task 2: Dynamic Page Tables and On-demand Paging
+
+### Tasks finished
+
+- [x] Page-fault driven mapping
+    - Created `handle_page_fault()` in `irq.c` so user-mode instruction/load/store faults lazily allocate a 4 KB page with `alloc_page_helper()`,
+        program the PTE with user RWX permissions, flush the single-page TLB entry, and resume the process.
+    - Guarded the handler with sanity checks (canonical user VA, valid page table).
+    - kill the offending task through the normal scheduler path when allocation fails.
