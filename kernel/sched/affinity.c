@@ -1,5 +1,6 @@
 #include <os/sched.h>
 #include <os/mm.h>
+#include <os/debug_log.h>
 
 #include "sched_internal.h"
 
@@ -37,11 +38,14 @@ int do_set_affinity(pid_t pid, uint64_t mask)
     pcb_t *target = sched_find_pcb(pid);
     if (target == NULL || sched_is_idle_task(target) ||
         target->status == TASK_EXITED) {
+        DEBUG_LOG("affinity", "set_affinity invalid pid=%d\n", pid);
         return -1;
     }
 
     uint64_t filtered = sched_filter_mask(mask);
     if (filtered == 0) {
+        DEBUG_LOG("affinity", "set_affinity zero mask pid=%d mask=0x%lx\n",
+                  pid, mask);
         return -1;
     }
 
@@ -62,6 +66,7 @@ long do_get_affinity(pid_t pid)
     pcb_t *target = sched_find_pcb(pid);
     if (target == NULL || sched_is_idle_task(target) ||
         target->status == TASK_EXITED) {
+        DEBUG_LOG("affinity", "get_affinity invalid pid=%d\n", pid);
         return -1;
     }
 

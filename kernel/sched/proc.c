@@ -9,6 +9,7 @@
 #include <printk.h>
 #include <os/loader.h>
 #include <pgtable.h>
+#include <os/debug_log.h>
 
 #include "sched_internal.h"
 
@@ -25,6 +26,7 @@ extern void ret_from_exception(void);
 
 #define EXEC_MAX_ARGC 16
 #define EXEC_MAX_ARG_LEN 64
+#define EXEC_LOG(fmt, ...) DEBUG_LOG("exec", fmt, ##__VA_ARGS__)
 
 /*===========================================================*/
 // Helpers
@@ -97,6 +99,7 @@ static pcb_t *sched_alloc_pcb(void)
             return slot;
         }
     }
+    DEBUG_LOG("sched", "sched_alloc_pcb: exhausted pcb slots\n");
     return NULL;
 }
 
@@ -148,6 +151,7 @@ static ptr_t setup_user_stack(uintptr_t pgdir, ptr_t user_stack_top,
         sp -= sizeof(reg_t);
         reg_t zero = 0;
         if (user_memcpy_to_pgdir(pgdir, sp, &zero, sizeof(reg_t)) != 0) {
+            EXEC_LOG("setup_user_stack: failed to zero terminator\n");
             return 0;
         }
         *out_a0 = 0;
@@ -156,18 +160,21 @@ static ptr_t setup_user_stack(uintptr_t pgdir, ptr_t user_stack_top,
     }
 
     if (argv == NULL) {
+        EXEC_LOG("setup_user_stack: argv NULL with argc=%d\n", argc);
         return 0;
     }
 
     for (int i = argc - 1; i >= 0; --i) {
         char *arg = argv[i];
         if (arg == NULL) {
+            EXEC_LOG("setup_user_stack: argv[%d] NULL\n", i);
             return 0;
         }
 
         size_t len = strlen(arg) + 1;
         sp -= len;
         if (user_memcpy_to_pgdir(pgdir, sp, arg, len) != 0) {
+            EXEC_LOG("setup_user_stack: copy arg[%d] failed\n", i);
             return 0;
         }
         argv_user[i] = sp;
@@ -176,12 +183,14 @@ static ptr_t setup_user_stack(uintptr_t pgdir, ptr_t user_stack_top,
     sp -= sizeof(reg_t);
     reg_t zero = 0;
     if (user_memcpy_to_pgdir(pgdir, sp, &zero, sizeof(reg_t)) != 0) {
+        EXEC_LOG("setup_user_stack: argv terminator copy failed\n");
         return 0;
     }
     for (int i = argc - 1; i >= 0; --i) {
         sp -= sizeof(reg_t);
         if (user_memcpy_to_pgdir(pgdir, sp, &argv_user[i],
                                  sizeof(reg_t)) != 0) {
+            EXEC_LOG("setup_user_stack: argv pointer copy failed idx=%d\n", i);
             return 0;
         }
     }
@@ -300,6 +309,7 @@ void sched_terminate_task(pcb_t *task)
 pid_t do_exec(char *name, int argc, char *argv[])
 {
     if (name == NULL) {
+        EXEC_LOG("do_exec: NULL name\n");
         return -1;
     }
 
@@ -308,22 +318,26 @@ pid_t do_exec(char *name, int argc, char *argv[])
     }
 
     if (argc > EXEC_MAX_ARGC) {
+        EXEC_LOG("do_exec: argc %d exceeds limit\n", argc);
         return -1;
     }
     char kname[TASK_NAME_LEN];
     if (copy_user_string(name, kname, sizeof(kname)) != 0) {
+        EXEC_LOG("do_exec: failed to copy task name\n");
         return -1;
     }
     char *kargv[EXEC_MAX_ARGC] = {0};
     char arg_buf[EXEC_MAX_ARGC][EXEC_MAX_ARG_LEN];
     if (argc > 0 &&
         copy_user_args(argc, argv, kargv, arg_buf) != 0) {
+        EXEC_LOG("do_exec: failed to copy argv for %s\n", kname);
         return -1;
     }
 
     // Try to allocate a new PCB block
     pcb_t *new_task = sched_alloc_pcb();
     if (new_task == NULL) {
+        EXEC_LOG("do_exec: exhausted PCB for %s\n", kname);
         return -1;
     }
 
@@ -331,6 +345,7 @@ pid_t do_exec(char *name, int argc, char *argv[])
     ptr_t kernel_stack_base = allocPage(1);
     ptr_t user_pgdir = allocPage(1);
     if (kernel_stack_base == 0 || user_pgdir == 0) {
+        EXEC_LOG("do_exec: alloc stack/pgdir failed for %s\n", kname);
         if (kernel_stack_base != 0) {
             freePage(kernel_stack_base);
         }
@@ -347,6 +362,7 @@ pid_t do_exec(char *name, int argc, char *argv[])
     // Try to load task image
     uint64_t entry = 0;
     if (load_task_img(kname, (uintptr_t)user_pgdir, &entry) < 0) {
+        EXEC_LOG("do_exec: load_task_img failed for %s\n", kname);
         freePage(kernel_stack_base);
         freePage(user_pgdir);
         memset(new_task, 0, sizeof(pcb_t));
@@ -357,6 +373,7 @@ pid_t do_exec(char *name, int argc, char *argv[])
     for (int i = 1; i <= USER_STACK_PAGES; ++i) {
         uintptr_t va = USER_STACK_ADDR - i * PAGE_SIZE;
         if (alloc_page_helper(va, (uintptr_t)user_pgdir) == 0) {
+            EXEC_LOG("do_exec: stack page alloc failed pid=%d\n", new_task->pid);
             freePage(kernel_stack_base);
             freePage(user_pgdir);
             memset(new_task, 0, sizeof(pcb_t));
@@ -389,6 +406,7 @@ pid_t do_exec(char *name, int argc, char *argv[])
                                           user_stack_top, argc, kargv,
                                           &arg0, &arg1);
     if (user_init_sp == 0) {
+        EXEC_LOG("do_exec: setup_user_stack failed pid=%d\n", new_task->pid);
         freePage(kernel_stack_base);
         freePage(user_pgdir);
         memset(new_task, 0, sizeof(pcb_t));
@@ -407,6 +425,7 @@ pid_t do_exec(char *name, int argc, char *argv[])
 void do_exit(void)
 {
     if (sched_is_idle_task(current_running)) {
+        DEBUG_LOG("sched", "do_exit ignored for idle task\n");
         return;
     }
 
@@ -418,6 +437,7 @@ int do_kill(pid_t pid)
 {
     pcb_t *target = sched_find_pcb(pid);
     if (target == NULL || sched_is_idle_task(target)) {
+        DEBUG_LOG("sched", "do_kill invalid pid=%d\n", pid);
         return -1;
     }
 
@@ -438,11 +458,13 @@ int do_kill(pid_t pid)
 int do_waitpid(pid_t pid)
 {
     if (pid <= 0) {
+        DEBUG_LOG("sched", "do_waitpid invalid pid=%d\n", pid);
         return -1;
     }
 
     pcb_t *target = sched_find_pcb(pid);
     if (target == NULL || target == current_running) {
+        DEBUG_LOG("sched", "do_waitpid target missing pid=%d\n", pid);
         return -1;
     }
 
@@ -522,12 +544,14 @@ static inline uintptr_t _thread_stack_top(pid_t pid)
 static ptr_t sched_map_thread_stack(pcb_t *task)
 {
     if (task == NULL || task->pgdir_pa == 0) {
+        DEBUG_LOG("thread", "sched_map_thread_stack invalid task\n");
         return 0;
     }
 
     uintptr_t user_stack_top = _thread_stack_top(task->pid);
     if (user_stack_top == 0 ||
         user_stack_top <= USER_STACK_PAGES * PAGE_SIZE) {
+        DEBUG_LOG("thread", "sched_map_thread_stack no space pid=%d\n", task->pid);
         return 0;
     }
 
@@ -542,6 +566,7 @@ static ptr_t sched_map_thread_stack(pcb_t *task)
                 uintptr_t undo_va = base + (uintptr_t)j * PAGE_SIZE;
                 unmap_user_page(root, undo_va);
             }
+            DEBUG_LOG("thread", "sched_map_thread_stack alloc fail pid=%d\n", task->pid);
             return 0;
         }
     }
@@ -554,18 +579,21 @@ static ptr_t sched_map_thread_stack(pcb_t *task)
 pid_t do_thread_create(ptr_t entry_point, ptr_t arg)
 {
     if (entry_point == 0) {
+        DEBUG_LOG("thread", "do_thread_create invalid entry\n");
         return -1;
     }
 
     // Allocate a new PCB block
     pcb_t *new_task = sched_alloc_pcb();
     if (new_task == NULL) {
+        DEBUG_LOG("thread", "do_thread_create exhausted PCB\n");
         return -1;
     }
 
     // Allocate a separate kernel stack
     ptr_t kernel_stack_base = allocPage(1);
     if (kernel_stack_base == 0) {
+        DEBUG_LOG("thread", "do_thread_create kernel stack alloc failed\n");
         memset(new_task, 0, sizeof(pcb_t));
         return -1;
     }
@@ -592,6 +620,8 @@ pid_t do_thread_create(ptr_t entry_point, ptr_t arg)
     if (user_stack_top == 0) {
         freePage(kernel_stack_base);
         memset(new_task, 0, sizeof(pcb_t));
+        DEBUG_LOG("thread", "do_thread_create user stack alloc failed pid=%d\n",
+                  new_task->pid);
         return -1;
     }
 

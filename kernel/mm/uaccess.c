@@ -3,6 +3,7 @@
 #include <os/uaccess.h>
 #include <pgtable.h>
 #include <type.h>
+#include <os/debug_log.h>
 
 static inline uint64_t read_sstatus(void)
 {
@@ -30,6 +31,8 @@ static inline int is_kernel_address(const void *ptr)
 int copy_from_user(void *dst, const void *src, size_t size)
 {
     if (dst == NULL || src == NULL) {
+        DEBUG_LOG("uaccess", "copy_from_user invalid args dst=%p src=%p size=%lu\n",
+                  dst, src, size);
         return -1;
     }
     if (size == 0) {
@@ -57,6 +60,8 @@ int copy_from_user(void *dst, const void *src, size_t size)
 int copy_to_user(void *dst, const void *src, size_t size)
 {
     if (dst == NULL || src == NULL) {
+        DEBUG_LOG("uaccess", "copy_to_user invalid args dst=%p src=%p size=%lu\n",
+                  dst, src, size);
         return -1;
     }
     if (size == 0) {
@@ -84,6 +89,8 @@ int copy_to_user(void *dst, const void *src, size_t size)
 int copy_user_string(const char *user_ptr, char *kernel_buf, size_t buf_len)
 {
     if (user_ptr == NULL || kernel_buf == NULL || buf_len == 0) {
+        DEBUG_LOG("uaccess", "copy_user_string invalid args buf_len=%lu\n",
+                  buf_len);
         return -1;
     }
 
@@ -91,6 +98,8 @@ int copy_user_string(const char *user_ptr, char *kernel_buf, size_t buf_len)
     while (copied < buf_len) {
         char ch = '\0';
         if (copy_from_user(&ch, user_ptr + copied, 1) != 0) {
+            DEBUG_LOG("uaccess", "copy_user_string fault after %lu bytes\n",
+                      copied);
             return -1;
         }
         kernel_buf[copied++] = ch;
@@ -100,5 +109,6 @@ int copy_user_string(const char *user_ptr, char *kernel_buf, size_t buf_len)
     }
 
     kernel_buf[buf_len - 1] = '\0';
+    DEBUG_LOG("uaccess", "copy_user_string truncated string len=%lu\n", buf_len);
     return -1;
 }

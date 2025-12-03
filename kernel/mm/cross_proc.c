@@ -1,5 +1,6 @@
 #include <os/cross_proc.h>
 #include <os/string.h>
+#include <os/debug_log.h>
 
 /*
  * Copy data into the area pointed by another process's va
@@ -17,6 +18,8 @@ int user_memcpy_to_pgdir(uintptr_t pgdir, uintptr_t dst_va,
         // Translate private dst_va into shared kva
         uintptr_t kva = alloc_page_helper(va, pgdir);
         if (kva == 0) {
+            DEBUG_LOG("uaccess", "user_memcpy_to_pgdir alloc failed va=0x%lx len=%lu\n",
+                      va, len);
             return -1;
         }
         size_t page_offset = va & (PAGE_SIZE - 1);

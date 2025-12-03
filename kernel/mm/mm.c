@@ -1,5 +1,6 @@
 #include <os/mm.h>
 #include <os/string.h>
+#include <os/debug_log.h>
 
 // Use a List to chain freed pages
 typedef struct free_page
@@ -17,6 +18,7 @@ static free_page_t *free_page_list = NULL;
 ptr_t allocPage(int numPage)
 {
     if (numPage <= 0) {
+        DEBUG_LOG("mm", "allocPage invalid request: %d pages\n", numPage);
         return 0;
     }
 
@@ -87,6 +89,8 @@ void *kmalloc(size_t size)
 void share_pgtable(uintptr_t dest_pgdir, uintptr_t src_pgdir)
 {
     if (dest_pgdir == 0 || src_pgdir == 0) {
+        DEBUG_LOG("mm", "share_pgtable invalid dest=0x%lx src=0x%lx\n",
+                  dest_pgdir, src_pgdir);
         return;
     }
     memcpy((void *)dest_pgdir, (void *)src_pgdir, PAGE_SIZE);
@@ -111,6 +115,7 @@ uintptr_t alloc_page_helper(uintptr_t va, uintptr_t pgdir)
     if (pgdir_base[vpn2] == 0) {
         ptr_t new_pmd = allocPage(1);
         if (new_pmd == 0) {
+            DEBUG_LOG("mm", "alloc_page_helper: failed to alloc L2 for va=0x%lx\n", va);
             return 0;
         }
         set_pfn(&pgdir_base[vpn2], kva2pa(new_pmd) >> NORMAL_PAGE_SHIFT);
@@ -121,6 +126,7 @@ uintptr_t alloc_page_helper(uintptr_t va, uintptr_t pgdir)
     if (pmd[vpn1] == 0) {
         ptr_t new_pte = allocPage(1);
         if (new_pte == 0) {
+            DEBUG_LOG("mm", "alloc_page_helper: failed to alloc L3 for va=0x%lx\n", va);
             return 0;
         }
         set_pfn(&pmd[vpn1], kva2pa(new_pte) >> NORMAL_PAGE_SHIFT);
@@ -134,6 +140,7 @@ uintptr_t alloc_page_helper(uintptr_t va, uintptr_t pgdir)
 
     ptr_t new_page = allocPage(1);
     if (new_page == 0) {
+        DEBUG_LOG("mm", "alloc_page_helper: failed to alloc leaf page for va=0x%lx\n", va);
         return 0;
     }
 

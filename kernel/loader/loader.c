@@ -3,6 +3,7 @@
 #include <os/string.h>
 #include <os/task.h>
 #include <pgtable.h>
+#include <os/debug_log.h>
 #include <type.h>
 
 #define SD_MAX_SECTORS 64
@@ -38,6 +39,8 @@ static void zero_user_range(uintptr_t pgdir, uintptr_t start, size_t len)
         uintptr_t va = start + cleared;
         uintptr_t kva = alloc_page_helper(va, pgdir);
         if (kva == 0) {
+            DEBUG_LOG("loader", "zero_user_range: alloc fail va=0x%lx len=%lu\n",
+                      va, len);
             return;
         }
         size_t offset = va & (PAGE_SIZE - 1);
@@ -54,6 +57,8 @@ static void zero_user_range(uintptr_t pgdir, uintptr_t start, size_t len)
 static int copy_image_to_user(task_info_t *info, uintptr_t pgdir)
 {
     if (info == NULL || pgdir == 0) {
+        DEBUG_LOG("loader", "copy_image_to_user invalid args info=%p pgdir=0x%lx\n",
+                  info, pgdir);
         return -1;
     }
 
@@ -63,6 +68,8 @@ static int copy_image_to_user(task_info_t *info, uintptr_t pgdir)
     }
 
     if (total_mem == 0) {
+        DEBUG_LOG("loader", "copy_image_to_user zero length task=%s\n",
+                  info->name);
         return -1;
     }
 
@@ -73,6 +80,8 @@ static int copy_image_to_user(task_info_t *info, uintptr_t pgdir)
     uintptr_t va_end = ROUND(end, PAGE_SIZE);
     for (; va < va_end; va += PAGE_SIZE) {
         if (alloc_page_helper(va, pgdir) == 0) {
+            DEBUG_LOG("loader", "copy_image_to_user alloc page fail va=0x%lx task=%s\n",
+                      va, info->name);
             return -1;
         }
     }
@@ -97,6 +106,8 @@ static int copy_image_to_user(task_info_t *info, uintptr_t pgdir)
         bios_sd_read((unsigned)(uintptr_t)sd_chunk_buf, sector_cnt, sector);
         size_t bytes_ready = sector_cnt * SECTOR_SIZE;
         if (bytes_ready <= sector_offset) {
+            DEBUG_LOG("loader", "copy_image_to_user bad sd read task=%s sector=%u\n",
+                      info->name, sector);
             return -1;
         }
         size_t data_bytes = bytes_ready - sector_offset;
@@ -109,6 +120,8 @@ static int copy_image_to_user(task_info_t *info, uintptr_t pgdir)
             uintptr_t dst_va = info->entry + written;
             uintptr_t kva = alloc_page_helper(dst_va, pgdir);
             if (kva == 0) {
+                DEBUG_LOG("loader", "copy_image_to_user alloc leaf fail va=0x%lx task=%s\n",
+                          dst_va, info->name);
                 return -1;
             }
             size_t page_offset = dst_va & (PAGE_SIZE - 1);
@@ -140,6 +153,8 @@ int load_task_img(const char *taskname, uintptr_t pgdir, uint64_t *entry_out)
 {
     task_info_t *info = lookup_task(taskname);
     if (info == NULL || pgdir == 0) {
+        DEBUG_LOG("loader", "load_task_img failed lookup task=%s pgdir=0x%lx\n",
+                  taskname ? taskname : "<null>", pgdir);
         return -1;
     }
 
