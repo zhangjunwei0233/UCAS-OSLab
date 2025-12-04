@@ -170,9 +170,6 @@ static void vm_pgtable_release(vm_space_t *space)
         if ((uint64_t)i & user_mask) {  // Don't free kernel mappings
             continue;
         }
-        if (!get_attribute(entry, _PAGE_USER)) {  // Don't free kernel mappings
-            continue;
-        }
         uintptr_t l2_base =
             ((uintptr_t)i << (NORMAL_PAGE_SHIFT + PPN_BITS * 2));
         if (get_attribute(entry, _PAGE_READ | _PAGE_WRITE | _PAGE_EXEC)) {

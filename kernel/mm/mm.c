@@ -100,6 +100,15 @@ void share_pgtable(uintptr_t dest_pgdir, uintptr_t src_pgdir)
         return;
     }
     memcpy((void *)dest_pgdir, (void *)src_pgdir, PAGE_SIZE);
+    /* Strip any low-half kernel aliases so new user spaces start clean. */
+    PTE *dest = (PTE *)dest_pgdir;
+    uint64_t user_mask = 1ull << (PPN_BITS - 1);
+    for (int i = 0; i < NUM_PTE_ENTRY; ++i) {
+        if ((uint64_t)i & user_mask) {
+            continue;  // keep kernel half
+        }
+        dest[i] = 0;
+    }
 }
 
 /*
