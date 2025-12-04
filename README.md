@@ -219,3 +219,17 @@ After enabling VM
 - [x] Swap stress regression
     - Added `test/test_project4/test_swap.c`, which touches hundreds of pages starting at `0x20000000`, verifies data patterns after eviction,
     and can be tuned via `exec swap_stress <pages> &` to exercise the replacement policy under heavier loads.
+
+### Critical Bug 1: TLB flush on other hart
+
+Since I use a global FIFO list to track all the page records, when hart A picks a victim to swap out, it may
+swap out a page that belongs to a process running on hartB. And after swap, you can only flush hart A's TLB.
+
+If you leave hart B's TLB unflushed, the next time it may access a stale VA, leading to unexpected behaviors.
+
+My solution is to write a `smp_tlb_broadcast()` funciton inside `smp_boot.c`, this function:
+1. checks all CPU cores online.
+1. For each CPU core, installs tlb flush signal. `tlb_cmds`
+3. Send an Soft interrupt to all Cores.
+4. Inside target harts' `handle_irq_soft()` handler, it call the `smp_ipi_handle()` to flush its TLB.
+

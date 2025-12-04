@@ -5,6 +5,7 @@
 #include <os/task.h>
 #include <os/string.h>
 #include <os/sched.h>
+#include <os/smp.h>
 
 /*
  * vm_manager.c
@@ -468,6 +469,7 @@ int vm_swap_out_one(void)
     if (victim == NULL) {
         return -1;
     }
+
     uintptr_t pgdir_kva = (uintptr_t)pa2kva(victim->space->pgdir_pa);
     PTE *pte = get_user_pte(pgdir_kva, victim->va, 0);
     if (pte == NULL || !get_attribute(*pte, _PAGE_PRESENT)) {
@@ -503,6 +505,8 @@ int vm_swap_out_one(void)
     *pte = entry;
 
     local_flush_tlb_page(victim->va);
+    /* Swap-out invalidates the frame globally so notify other harts too. */
+    smp_tlb_broadcast(victim->va);
     return 0;
 }
 
@@ -565,6 +569,9 @@ int vm_swap_in_page(vm_space_t *space, uintptr_t va, PTE *pte)
                       _PAGE_EXEC | _PAGE_USER | _PAGE_ACCESSED | _PAGE_DIRTY);
     *pte = entry;
 
-    local_flush_tlb_page(ROUNDDOWN(va, PAGE_SIZE));
+    uintptr_t flush_va = ROUNDDOWN(va, PAGE_SIZE);
+    local_flush_tlb_page(flush_va);
+    /* The page just faulted back in, so remote TLBs must observe the new PTE. */
+    smp_tlb_broadcast(flush_va);
     return 0;
 }
