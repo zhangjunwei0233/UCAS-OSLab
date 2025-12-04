@@ -73,6 +73,15 @@ static pcb_t *sched_alloc_pcb(void)
     for (int i = 0; i < NUM_MAX_TASK; ++i) {
         if (pcb[i].pid == 0 || pcb[i].status == TASK_EXITED) {
             pcb_t *slot = &pcb[i];
+            if (slot->kernel_stack_base != 0) {
+                freePage(slot->kernel_stack_base);
+                slot->kernel_stack_base = 0;
+            }
+            if (slot->user_stack_base != 0) {
+                // Worker stacks for threads are mapped via alloc_page_helper;
+                // they get unmapped through vm_space_put, so just clear.
+                slot->user_stack_base = 0;
+            }
             memset(slot, 0, sizeof(pcb_t));
             list_init(&slot->list);
             list_init(&slot->wait_list);
@@ -210,6 +219,10 @@ void sched_terminate_task(pcb_t *task)
         vm_space_put(task->vm_space);
         task->vm_space = NULL;
         task->pgdir_pa = 0;
+    }
+    if (task->kernel_stack_base != 0) {
+        freePage(task->kernel_stack_base);
+        task->kernel_stack_base = 0;
     }
     _release_waiters(task);
 }
