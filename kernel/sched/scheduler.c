@@ -54,7 +54,7 @@ void do_scheduler(void)
     pcb_t *idle = sched_idle_of(hart_id);
     pcb_t *next = NULL;
 
-    if (prev->status == TASK_KILLED && !sched_is_idle_task(prev)) {
+    if (prev->pending_kill == 1 && !sched_is_idle_task(prev)) {
         sched_terminate_task(prev);
     } else if (prev->status == TASK_RUNNING && !sched_is_idle_task(prev)) {
         prev->status = TASK_READY;
@@ -66,7 +66,7 @@ void do_scheduler(void)
         list_node_t *iter_next = iter->next;
         pcb_t *task = list_entry(iter, pcb_t, list);
 
-        if (!sched_is_idle_task(task) && task->status == TASK_KILLED) {
+        if (!sched_is_idle_task(task) && task->pending_kill == 1) {
             list_del(iter);
             sched_terminate_task(task);
             iter = iter_next;

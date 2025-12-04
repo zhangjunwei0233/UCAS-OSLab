@@ -59,7 +59,6 @@ typedef enum {
     TASK_BLOCKED,
     TASK_RUNNING,
     TASK_READY,
-    TASK_KILLED,
     TASK_EXITED,
 } task_status_t;
 
@@ -82,6 +81,8 @@ typedef struct pcb
 
     /* BLOCK | READY | RUNNING */
     task_status_t status;
+
+    int pending_kill;
 
     /* cursor position */
     int cursor_x;

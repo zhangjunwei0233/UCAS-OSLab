@@ -116,7 +116,7 @@ static void page_fault_kill(regs_context_t *regs, uintptr_t bad_va,
         handle_other(regs, bad_va, scause);
         return;
     }
-    current_running->status = TASK_KILLED;
+    current_running->pending_kill = 1;
     do_scheduler();
 }
 

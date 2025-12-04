@@ -318,6 +318,7 @@ pid_t do_exec(char *name, int argc, char *argv[])
     new_task->kernel_stack_base = kernel_stack_base;
     new_task->user_stack_base = 0;
     new_task->status = TASK_READY;
+    new_task->pending_kill = 0;
     new_task->cursor_x = 0;
     new_task->cursor_y = 0;
     new_task->wakeup_time = 0;
@@ -380,7 +381,7 @@ int do_kill(pid_t pid)
         return -1;
     }
 
-    if (target->status == TASK_EXITED || target->status == TASK_KILLED) {
+    if (target->status == TASK_EXITED || target->pending_kill == 1) {
         return 0;
     }
 
@@ -390,7 +391,7 @@ int do_kill(pid_t pid)
         list_add_tail(&target->list, &ready_queue);
     }
 
-    target->status = TASK_KILLED;
+    target->pending_kill = 1;
     return 0;
 }
 
@@ -435,9 +436,6 @@ void do_process_show(void)
             break;
         case TASK_READY:
             status_str = "READY";
-            break;
-        case TASK_KILLED:
-            status_str = "KILLED";
             break;
         default:
             status_str = "UNKNOWN";
@@ -543,6 +541,7 @@ pid_t do_thread_create(ptr_t entry_point, ptr_t arg)
     new_task->user_stack_base = 0;
     new_task->pid = process_id++;
     new_task->status = TASK_READY;
+    new_task->pending_kill = 0;
     new_task->cursor_x = 0;
     new_task->cursor_y = 0;
     new_task->wakeup_time = 0;
