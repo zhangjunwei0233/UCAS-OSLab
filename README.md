@@ -233,3 +233,13 @@ My solution is to write a `smp_tlb_broadcast()` funciton inside `smp_boot.c`, th
 3. Send an Soft interrupt to all Cores.
 4. Inside target harts' `handle_irq_soft()` handler, it call the `smp_ipi_handle()` to flush its TLB.
 
+### Critical Bug 2: Nested traps caused by Page Fault in Kernel
+
+One Process Enters kernel on a trap (interrupt/excepion). Inside kernel, if kernel tries to access a User Space VA,
+this page may have been swapped out, causing a Page Fault. This may happen when the kernel calls function inside `uaccess.c`
+
+For example, User calls `printf`. `printf` is implemented with `sys_write` in `tiny_libc`, which passes only the pointer
+to the char buffer. The pointer points to User Space, potentially causing the problem above.
+
+My solution is to and new entry and ret point for nested kernel traps, which does not switch stack, and lock kernel
+Then redirect STVEC to this entry on entering user entry, and restore STVEC when returning from user entry.

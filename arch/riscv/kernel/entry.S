@@ -124,6 +124,119 @@
   ld t6, OFFSET_REG_T6(t6)
 .endm
 
+.macro SAVE_CONTEXT_NESTED
+  /*
+   * Nested traps run while we are already executing inside the kernel.
+   * Stay on the existing kernel stack and carve out a fresh trap frame
+   * so we can unwind back to the interrupted kernel context safely.
+   */
+  addi sp, sp, -(OFFSET_SIZE)
+
+  /* Spill general-purpose registers to the new trap frame */
+  sd zero, OFFSET_REG_ZERO(sp)
+  sd ra, OFFSET_REG_RA(sp)
+  sd gp, OFFSET_REG_GP(sp)
+  sd tp, OFFSET_REG_TP(sp)
+  sd t0, OFFSET_REG_T0(sp)
+  sd t1, OFFSET_REG_T1(sp)
+  sd t2, OFFSET_REG_T2(sp)
+  sd s0, OFFSET_REG_S0(sp)
+  sd s1, OFFSET_REG_S1(sp)
+  sd a0, OFFSET_REG_A0(sp)
+  sd a1, OFFSET_REG_A1(sp)
+  sd a2, OFFSET_REG_A2(sp)
+  sd a3, OFFSET_REG_A3(sp)
+  sd a4, OFFSET_REG_A4(sp)
+  sd a5, OFFSET_REG_A5(sp)
+  sd a6, OFFSET_REG_A6(sp)
+  sd a7, OFFSET_REG_A7(sp)
+  sd s2, OFFSET_REG_S2(sp)
+  sd s3, OFFSET_REG_S3(sp)
+  sd s4, OFFSET_REG_S4(sp)
+  sd s5, OFFSET_REG_S5(sp)
+  sd s6, OFFSET_REG_S6(sp)
+  sd s7, OFFSET_REG_S7(sp)
+  sd s8, OFFSET_REG_S8(sp)
+  sd s9, OFFSET_REG_S9(sp)
+  sd s10, OFFSET_REG_S10(sp)
+  sd s11, OFFSET_REG_S11(sp)
+  sd t3, OFFSET_REG_T3(sp)
+  sd t4, OFFSET_REG_T4(sp)
+  sd t5, OFFSET_REG_T5(sp)
+  sd t6, OFFSET_REG_T6(sp)
+
+  /* Save privileged CSRs for the interrupted kernel context */
+  csrr t0, CSR_SSTATUS
+  sd t0, OFFSET_REG_SSTATUS(sp)
+  csrr t0, CSR_SEPC
+  sd t0, OFFSET_REG_SEPC(sp)
+  csrr t0, CSR_STVAL
+  sd t0, OFFSET_REG_SBADADDR(sp)
+  csrr t0, CSR_SCAUSE
+  sd t0, OFFSET_REG_SCAUSE(sp)
+
+  /* Remember the interrupted kernel stack pointer for RESTORE */
+  addi t0, sp, OFFSET_SIZE
+  sd t0, OFFSET_REG_SP(sp)
+
+  /*
+   * Harden nested handlers the same way as user traps: drop SUM/FS so the
+   * kernel must explicitly opt-in before touching user memory or FP state.
+   */
+  li t0, SR_SUM | SR_FS
+  csrc CSR_SSTATUS, t0
+.endm
+
+.macro RESTORE_CONTEXT_NESTED
+  mv t6, sp
+
+  /* Recreate the interrupted kernel sp */
+  ld t0, OFFSET_REG_SP(t6)
+
+  /* Restore supervisor CSRs */
+  ld t1, OFFSET_REG_SSTATUS(t6)
+  csrw CSR_SSTATUS, t1
+  ld t1, OFFSET_REG_SEPC(t6)
+  csrw CSR_SEPC, t1
+
+  /* Restore general-purpose registers except sp/t0/t6 */
+  ld ra, OFFSET_REG_RA(t6)
+  ld gp, OFFSET_REG_GP(t6)
+  ld tp, OFFSET_REG_TP(t6)
+  ld t1, OFFSET_REG_T1(t6)
+  ld t2, OFFSET_REG_T2(t6)
+  ld s0, OFFSET_REG_S0(t6)
+  ld s1, OFFSET_REG_S1(t6)
+  ld a0, OFFSET_REG_A0(t6)
+  ld a1, OFFSET_REG_A1(t6)
+  ld a2, OFFSET_REG_A2(t6)
+  ld a3, OFFSET_REG_A3(t6)
+  ld a4, OFFSET_REG_A4(t6)
+  ld a5, OFFSET_REG_A5(t6)
+  ld a6, OFFSET_REG_A6(t6)
+  ld a7, OFFSET_REG_A7(t6)
+  ld s2, OFFSET_REG_S2(t6)
+  ld s3, OFFSET_REG_S3(t6)
+  ld s4, OFFSET_REG_S4(t6)
+  ld s5, OFFSET_REG_S5(t6)
+  ld s6, OFFSET_REG_S6(t6)
+  ld s7, OFFSET_REG_S7(t6)
+  ld s8, OFFSET_REG_S8(t6)
+  ld s9, OFFSET_REG_S9(t6)
+  ld s10, OFFSET_REG_S10(t6)
+  ld s11, OFFSET_REG_S11(t6)
+  ld t3, OFFSET_REG_T3(t6)
+  ld t4, OFFSET_REG_T4(t6)
+  ld t5, OFFSET_REG_T5(t6)
+
+  /* Restore the kernel stack pointer for the interrupted context */
+  mv sp, t0
+
+  /* Finally restore temporaries used as scratch */
+  ld t0, OFFSET_REG_T0(t6)
+  ld t6, OFFSET_REG_T6(t6)
+.endm
+
 ENTRY(enable_preempt)
   li t0, SIE_STIE
   csrs CSR_SIE, t0
@@ -206,6 +319,10 @@ ENDPROC(switch_to)
 
 ENTRY(ret_from_exception)
 
+  /* Restore the normal user-mode trap vector before returning to user. */
+  la t0, exception_handler_entry
+  csrw CSR_STVEC, t0
+
   /* [p3-task3] */
   call unlock_kernel
 
@@ -215,10 +332,27 @@ ENTRY(ret_from_exception)
   sret
 ENDPROC(ret_from_exception)
 
+ENTRY(ret_from_kernel_exception)
+  /*
+   * Nested traps never took the big-kernel lock again, so just unwind the
+   * kernel context and resume the interrupted handler.
+   */
+  RESTORE_CONTEXT_NESTED
+  sret
+ENDPROC(ret_from_kernel_exception)
+
 ENTRY(exception_handler_entry)
 
   /* [p2-task3] save context via the provided macro */
   SAVE_CONTEXT
+
+  /*
+   * Nested traps that occur while we are still in the kernel must avoid
+   * clobbering the user trap frame. Point stvec at the dedicated kernel
+   * handler until we finish servicing this trap and prepare to return.
+   */
+  la t0, kernel_exception_handler_entry
+  csrw CSR_STVEC, t0
 
   /* [p3-task3] try to acquire kernel lock */
   call lock_kernel
@@ -241,3 +375,21 @@ ENTRY(exception_handler_entry)
 
 
 ENDPROC(exception_handler_entry)
+
+ENTRY(kernel_exception_handler_entry)
+  /*
+   * This entry point handles traps that fire while already inside the kernel:
+   * take a fresh trap frame on the current stack and chain directly back to
+   * the top-level handler without touching sscratch or the BKL.
+   */
+  SAVE_CONTEXT_NESTED
+
+  la t0, ret_from_kernel_exception
+  mv ra, t0
+
+  mv a0, sp
+  csrr a1, CSR_STVAL
+  csrr a2, CSR_SCAUSE
+  la t0, interrupt_helper
+  jr t0
+ENDPROC(kernel_exception_handler_entry)
