@@ -344,7 +344,9 @@ uintptr_t alloc_page_helper(uintptr_t va, uintptr_t pgdir)
         return 0;
     }
 
-    if (vm_ensure_page_budget() != 0) {
+    uintptr_t pgdir_pa = kva2pa(pgdir);
+    vm_space_t *space = vm_space_lookup(pgdir_pa);
+    if (vm_ensure_space_budget(space) != 0) {
         DEBUG_LOG("mm", "alloc_page_helper: no resident budget for va=0x%lx\n",
                   va);
         return 0;
@@ -363,9 +365,8 @@ uintptr_t alloc_page_helper(uintptr_t va, uintptr_t pgdir)
                       _PAGE_USER | _PAGE_ACCESSED | _PAGE_DIRTY);
 
     // Track this allocation
-    vm_space_t *space = vm_space_lookup(kva2pa(pgdir));
     if (space != NULL) {
-        KERNEL_ASSERT(space->pgdir_pa == kva2pa(pgdir));
+        KERNEL_ASSERT(space->pgdir_pa == pgdir_pa);
         vm_track_page_alloc(space, ROUNDDOWN(va, PAGE_SIZE), new_page);
     }
 

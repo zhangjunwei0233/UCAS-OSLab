@@ -19,9 +19,6 @@ void init_syscall_table(void)
     syscall[SYSCALL_GETPID]       = (long (*)())do_getpid;
     syscall[SYSCALL_SET_AFFINITY] = (long (*)())do_set_affinity;
     syscall[SYSCALL_GET_AFFINITY] = (long (*)())do_get_affinity;
-    syscall[SYSCALL_THREAD_CREATE]= (long (*)())do_thread_create;
-    syscall[SYSCALL_THREAD_JOIN]  = (long (*)())do_thread_join;
-    syscall[SYSCALL_THREAD_EXIT]  = (long (*)())do_thread_exit;
     syscall[SYSCALL_YIELD]        = (long (*)())do_scheduler;
     syscall[SYSCALL_WRITE]        = (long (*)())screen_write_user;
     syscall[SYSCALL_READCH]       = (long (*)())bios_getchar;

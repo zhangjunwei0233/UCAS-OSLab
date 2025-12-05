@@ -271,20 +271,14 @@ vm_space_t *vm_space_create(uintptr_t pgdir_pa)
     memset(space, 0, PAGE_SIZE);
     space->pgdir_pa = pgdir_pa;
     space->refcnt = 1;
+    space->resident_limit = CONFIG_VM_RESIDENT_LIMIT_PER_PROCESS;
+    KERNEL_ASSERT(space->resident_limit > 0);
+    list_init(&space->resident_fifo);
     space->next = vm_space_head;
     vm_space_head = space;
     return space;
 }
 
-/* Increment address-space refcount (threads share pgdir). */
-void vm_space_get(vm_space_t *space)
-{
-    if (space == NULL) {
-        KERNEL_ASSERT_MSG(space != NULL, "vm_space_get NULL space");
-        return;
-    }
-    space->refcnt++;
-}
 
 /* Drop a reference to the address space and destroy it when refcount hits 0. */
 void vm_space_put(vm_space_t *space)
@@ -314,10 +308,7 @@ void vm_space_put(vm_space_t *space)
 // Simple slab for vm_page_record_t
 static vm_page_record_t vm_page_pool[CONFIG_VM_MAX_TRACKED_PAGES];
 static int vm_page_pool_ready;
-static size_t vm_resident_count;
-
-// Live resident user pages is inserted inside gloable LRU list
-static LIST_HEAD(vm_lru_list);
+static size_t vm_total_resident_count;
 
 // Free VM pages live in the free list
 static vm_page_record_t *vm_page_free_list;
@@ -332,6 +323,12 @@ static void vm_page_pool_init(void)
     vm_page_pool_ready = 1;
     vm_page_free_list = NULL;
     for (int i = CONFIG_VM_MAX_TRACKED_PAGES - 1; i >= 0; --i) {
+        vm_page_pool[i].space = NULL;
+        vm_page_pool[i].va = 0;
+        vm_page_pool[i].kva = 0;
+        vm_page_pool[i].swap_slot = -1;
+        vm_page_pool[i].flags = 0;
+        list_init(&vm_page_pool[i].fifo_node);
         vm_page_pool[i].next = vm_page_free_list;
         vm_page_free_list = &vm_page_pool[i];
     }
@@ -355,7 +352,7 @@ static vm_page_record_t *vm_alloc_record(void)
     // Initialize the record
     memset(rec, 0, sizeof(*rec));
     rec->swap_slot = -1;
-    list_init(&rec->lru_node);
+    list_init(&rec->fifo_node);
     return rec;
 }
 
@@ -366,42 +363,79 @@ static void vm_free_record(vm_page_record_t *rec)
         KERNEL_ASSERT_MSG(rec != NULL, "vm_free_record NULL");
         return;
     }
+    rec->space = NULL;
+    rec->va = 0;
+    rec->kva = 0;
+    rec->swap_slot = -1;
+    rec->flags = 0;
+    list_init(&rec->fifo_node);
     rec->next = vm_page_free_list;
     vm_page_free_list = rec;
 }
 
-/* Insert a record into the global LRU queue and bump resident counters. */
-static void vm_lru_add(vm_page_record_t *rec)
+/* Insert a record into the owning space's FIFO and bump resident counters. */
+static void vm_fifo_attach(vm_page_record_t *rec)
 {
-    if (rec == NULL || (rec->flags & VM_PAGE_FLAG_RESIDENT)) {
-        KERNEL_ASSERT_MSG(rec != NULL, "vm_lru_add NULL record");
+    if (rec == NULL) {
+        KERNEL_ASSERT_MSG(rec != NULL, "vm_fifo_attach NULL record");
+        return;
+    }
+    if (rec->flags & VM_PAGE_FLAG_RESIDENT) {
         return;
     }
     KERNEL_ASSERT(rec->space != NULL);
+    KERNEL_ASSERT(rec->space->resident_limit > 0);
     KERNEL_ASSERT(rec->kva != 0);
-    list_add_tail(&rec->lru_node, &vm_lru_list);
+    list_add_tail(&rec->fifo_node, &rec->space->resident_fifo);
     rec->flags |= VM_PAGE_FLAG_RESIDENT;
     rec->space->resident_pages++;
-    vm_resident_count++;
+    vm_total_resident_count++;
+    KERNEL_ASSERT_MSG(rec->space->resident_pages <= rec->space->resident_limit,
+                      "vm_fifo_attach exceeded per-space resident budget");
 }
 
-/* Remove a record from the LRU queue and update counters. */
-static void vm_lru_remove(vm_page_record_t *rec)
+/* Remove a record from its FIFO and update counters. */
+static void vm_fifo_detach(vm_page_record_t *rec)
 {
-    if (rec == NULL || !(rec->flags & VM_PAGE_FLAG_RESIDENT)) {
-        KERNEL_ASSERT_MSG(rec != NULL, "vm_lru_remove NULL record");
+    if (rec == NULL) {
+        KERNEL_ASSERT_MSG(rec != NULL, "vm_fifo_detach NULL record");
+        return;
+    }
+    if (!(rec->flags & VM_PAGE_FLAG_RESIDENT)) {
         return;
     }
     KERNEL_ASSERT(rec->space != NULL);
-    list_del(&rec->lru_node);
-    list_init(&rec->lru_node);
+    list_del(&rec->fifo_node);
+    list_init(&rec->fifo_node);
     rec->flags &= ~VM_PAGE_FLAG_RESIDENT;
     if (rec->space->resident_pages > 0) {
         rec->space->resident_pages--;
     }
-    if (vm_resident_count > 0) {
-        vm_resident_count--;
+    if (vm_total_resident_count > 0) {
+        vm_total_resident_count--;
     }
+}
+
+/* Walk the per-space FIFO and return the first evictable record. */
+static vm_page_record_t *vm_fifo_pick(vm_space_t *space)
+{
+    if (space == NULL) {
+        KERNEL_ASSERT_MSG(space != NULL, "vm_fifo_pick NULL space");
+        return NULL;
+    }
+    if (list_empty(&space->resident_fifo)) {
+        return NULL;
+    }
+    list_node_t *node = space->resident_fifo.next;
+    while (node != &space->resident_fifo) {
+        vm_page_record_t *rec =
+            list_entry(node, vm_page_record_t, fifo_node);
+        if (!(rec->flags & VM_PAGE_FLAG_PINNED)) {
+            return rec;
+        }
+        node = node->next;
+    }
+    return NULL;
 }
 
 /* Locate the tracking record for a canonical VA if it exists. */
@@ -454,7 +488,7 @@ int vm_track_page_alloc(vm_space_t *space, uintptr_t va, uintptr_t kva)
     rec->swap_slot = -1;
     rec->flags &= ~VM_PAGE_FLAG_PINNED;
 
-    vm_lru_add(rec);
+    vm_fifo_attach(rec);
     return 0;
 }
 
@@ -472,7 +506,7 @@ void vm_track_forget(vm_space_t *space, uintptr_t va)
         if (rec->va == aligned) {
             *cur = rec->next;
             KERNEL_ASSERT(rec->space == space);
-            vm_lru_remove(rec);
+            vm_fifo_detach(rec);
             if (rec->swap_slot >= 0) {
                 swap_slot_free(rec->swap_slot);
                 if (space->swapped_pages > 0) {
@@ -498,7 +532,7 @@ void vm_track_forget_all(vm_space_t *space)
     while (cur != NULL) {
         vm_page_record_t *next = cur->next;
         KERNEL_ASSERT(cur->space == space);
-        vm_lru_remove(cur);
+        vm_fifo_detach(cur);
         if (cur->swap_slot >= 0) {
             swap_slot_free(cur->swap_slot);
             if (space->swapped_pages > 0) {
@@ -511,43 +545,29 @@ void vm_track_forget_all(vm_space_t *space)
     space->page_list = NULL;
     space->resident_pages = 0;
     space->swapped_pages = 0;
+    list_init(&space->resident_fifo);
 }
 
 size_t vm_resident_pages(void)
 {
-    return vm_resident_count;
+    return vm_total_resident_count;
 }
 
 /*=====================================================================*/
 // Swap Relevant
 /*=====================================================================*/
 
-/* Core replacement policy: walk the LRU list and skip pinned pages. */
-static vm_page_record_t *vm_pick_victim(void)
+/* Write one resident page belonging to @space to swap and free its frame. */
+static int vm_swap_out_space_page(vm_space_t *space)
 {
-    if (list_empty(&vm_lru_list)) {
-        return NULL;
+    if (space == NULL) {
+        KERNEL_ASSERT_MSG(space != NULL, "vm_swap_out_space_page NULL space");
+        return -1;
     }
-    list_node_t *node = vm_lru_list.next;
-    while (node != &vm_lru_list) {
-        vm_page_record_t *rec =
-            list_entry(node, vm_page_record_t, lru_node);
-        if (!(rec->flags & VM_PAGE_FLAG_PINNED)) {
-            KERNEL_ASSERT(rec->space != NULL);
-            return rec;
-        }
-        node = node->next;
-    }
-    return NULL;
-}
-
-/* Write one resident page to swap and free its physical frame. */
-int vm_swap_out_one(void)
-{
-    // Pick a victim
-    vm_page_record_t *victim = vm_pick_victim();
+    vm_page_record_t *victim = vm_fifo_pick(space);
     if (victim == NULL) {
-        KERNEL_ASSERT_MSG(victim != NULL, "vm_swap_out_one no victim");
+        KERNEL_ASSERT_MSG(victim != NULL,
+                          "vm_swap_out_space_page no victim");
         return -1;
     }
     KERNEL_ASSERT(victim->space != NULL);
@@ -557,19 +577,20 @@ int vm_swap_out_one(void)
     uintptr_t pgdir_kva = (uintptr_t)pa2kva(victim->space->pgdir_pa);
     PTE *pte = get_user_pte(pgdir_kva, victim->va, 0);
     if (pte == NULL) {
-        KERNEL_ASSERT_MSG(pte != NULL, "vm_swap_out_one NULL pte");
+        KERNEL_ASSERT_MSG(pte != NULL, "vm_swap_out_space_page NULL pte");
         return -1;
     }
     if (!get_attribute(*pte, _PAGE_PRESENT)) {
         KERNEL_ASSERT_MSG(get_attribute(*pte, _PAGE_PRESENT),
-                          "vm_swap_out_one non-present pte");
+                          "vm_swap_out_space_page non-present pte");
         return -1;
     }
 
     // Allocate a free slot
     int slot = swap_slot_alloc();
     if (slot < 0) {
-        DEBUG_LOG("swap", "vm_swap_out_one: no swap slot available\n");
+        DEBUG_LOG("swap",
+                  "vm_swap_out_space_page: no swap slot available\n");
         return -1;
     }
 
@@ -585,7 +606,7 @@ int vm_swap_out_one(void)
     victim->space->swapped_pages++;
 
     // Free this page in physical mem
-    vm_lru_remove(victim);
+    vm_fifo_detach(victim);
     freePage(victim->kva);
     victim->kva = 0;
 
@@ -596,21 +617,25 @@ int vm_swap_out_one(void)
     *pte = entry;
 
     local_flush_tlb_page(victim->va);
-    /* Swap-out invalidates the frame globally so notify other harts too. */
-    smp_tlb_broadcast(victim->va);
     return 0;
 }
 
-/* Keep evicting until we stay under the resident budget. */
-int vm_ensure_page_budget(void)
+/* Keep evicting from @space until it falls under its resident budget. */
+int vm_ensure_space_budget(vm_space_t *space)
 {
-    KERNEL_ASSERT(CONFIG_VM_RESIDENT_LIMIT > 0);
-    while (vm_resident_count >= CONFIG_VM_RESIDENT_LIMIT) {
-        if (vm_swap_out_one() != 0) {
+    if (space == NULL) {
+        /* Kernel mappings and shared pgdirs skip user budgets. */
+        return 0;
+    }
+    KERNEL_ASSERT(space->resident_limit > 0);
+    while (space->resident_pages >= space->resident_limit) {
+        if (vm_swap_out_space_page(space) != 0) {
+            DEBUG_LOG("swap",
+                      "vm_ensure_space_budget: eviction failed pgdir=0x%lx\n",
+                      space->pgdir_pa);
             return -1;
         }
     }
-    KERNEL_ASSERT(vm_resident_count < CONFIG_VM_RESIDENT_LIMIT);
     return 0;
 }
 
@@ -632,7 +657,7 @@ int vm_swap_in_page(vm_space_t *space, uintptr_t va, PTE *pte)
     KERNEL_ASSERT(rec->swap_slot >= 0);
 
     // Swap out pages to make room
-    if (vm_ensure_page_budget() != 0) {
+    if (vm_ensure_space_budget(space) != 0) {
         DEBUG_LOG("swap", "vm_swap_in_page: no resident budget\n");
         return -1;
     }
@@ -656,8 +681,8 @@ int vm_swap_in_page(vm_space_t *space, uintptr_t va, PTE *pte)
     rec->swap_slot = -1;
     rec->kva = new_page;
 
-    // Add the record back to LRU list
-    vm_lru_add(rec);
+    // Add the record back to the per-space FIFO
+    vm_fifo_attach(rec);
 
     // Set corresponding PTE
     PTE entry = 0;
@@ -669,7 +694,5 @@ int vm_swap_in_page(vm_space_t *space, uintptr_t va, PTE *pte)
 
     uintptr_t flush_va = ROUNDDOWN(va, PAGE_SIZE);
     local_flush_tlb_page(flush_va);
-    /* The page just faulted back in, so remote TLBs must observe the new PTE. */
-    smp_tlb_broadcast(flush_va);
     return 0;
 }

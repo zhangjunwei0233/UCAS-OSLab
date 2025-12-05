@@ -207,8 +207,9 @@ After enabling VM
 - [x] Resident-page budget and eviction queue
     - Every user page allocation runs through `vm_track_page_alloc()` so the kernel knows who owns each VPN, its current KVA,
         and (if swapped) which SD slot backs it.
-    - A global LRU list plus `CONFIG_VM_RESIDENT_LIMIT` keeps at most N frames resident; when the budget is exhausted `vm_swap_out_one()`
-    writes a victim page to SD and encodes the slot ID in the PTE’s software bits.
+    - Each `vm_space_t` now exposes a dedicated FIFO queue guarded by `CONFIG_VM_RESIDENT_LIMIT_PER_PROCESS`, so evictions only reclaim
+        frames that belong to that address space. `vm_ensure_space_budget()` swaps out the oldest resident page for that process,
+        writes it to SD, and encodes the slot ID in the PTE’s software bits.
 - [x] Swap-in path wired into the fault handler
     - Page faults now probe the leaf PTE: if `_PAGE_SOFT` is set without `_PAGE_PRESENT`, `vm_swap_in_page()` allocates a fresh frame
         (evicting another victim if needed), reads the page back from SD, restores the normal RWX flags, and flushes the
@@ -233,6 +234,13 @@ My solution is to write a `smp_tlb_broadcast()` funciton inside `smp_boot.c`, th
 3. Send an Soft interrupt to all Cores.
 4. Inside target harts' `handle_irq_soft()` handler, it call the `smp_ipi_handle()` to flush its TLB.
 
+> [!NOTE] Update Note
+> In most recent fix, I switch from global LRU list to per-process FIFO list, which walks around this
+> entire issue.
+> But this issue could also happen when running threads, cause threads shared the same vmspace and can
+> be run on multiple cores at the same time. So I also removed thread implemetations.
+
+
 ### Critical Bug 2: Nested traps caused by Page Fault in Kernel
 
 One Process Enters kernel on a trap (interrupt/excepion). Inside kernel, if kernel tries to access a User Space VA,
@@ -252,4 +260,3 @@ Then redirect STVEC to this entry on entering user entry, and restore STVEC when
 - [x] Add functions inside `vm_manager.c` to query swap info.
 - [x] Prepare syscall `sys_get_free_memory` to query these info from user space.
 - [x] Added `free` cmd in `shell.c`
-

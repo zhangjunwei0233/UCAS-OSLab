@@ -94,7 +94,6 @@ static void handle_irq_soft(regs_context_t *regs, uint64_t stval, uint64_t scaus
     (void)stval;
     (void)scause;
     clear_soft_pending();
-    smp_ipi_handle();
 }
 
 /*=========================================================================*/

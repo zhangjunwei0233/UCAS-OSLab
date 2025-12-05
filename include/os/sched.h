@@ -139,9 +139,6 @@ extern pid_t do_getpid();
 extern int do_set_affinity(pid_t pid, uint64_t mask);
 extern long do_get_affinity(pid_t pid);
 extern uint64_t sched_all_cpu_mask(void);
-extern pid_t do_thread_create(ptr_t entry_point, ptr_t arg);
-extern int do_thread_join(pid_t tid);
-extern void do_thread_exit(void);
 /************************************************************/
 
 #endif
