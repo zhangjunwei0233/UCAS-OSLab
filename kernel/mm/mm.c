@@ -1,3 +1,4 @@
+#include <os/assert_utils.h>
 #include <os/mm.h>
 #include <os/string.h>
 #include <os/debug_log.h>
@@ -41,6 +42,7 @@ static size_t mm_free_list_bytes(void)
 ptr_t allocPage(int numPage)
 {
     if (numPage <= 0) {
+        KERNEL_ASSERT_MSG(numPage > 0, "allocPage non-positive numPage");
         DEBUG_LOG("mm", "allocPage invalid request: %d pages\n", numPage);
         return 0;
     }
@@ -77,6 +79,7 @@ ptr_t allocLargePage(int numPage)
 void freePage(ptr_t baseAddr)
 {
     if (baseAddr == 0) {
+        KERNEL_ASSERT_MSG(baseAddr != 0, "freePage zero address");
         return;
     }
     ptr_t addr = ROUNDDOWN(baseAddr, PAGE_SIZE);
@@ -93,6 +96,7 @@ void freePage(ptr_t baseAddr)
 void *kmalloc(size_t size)
 {
     if (size == 0) {
+        KERNEL_ASSERT_MSG(size > 0, "kmalloc zero size");
         return NULL;
     }
 
@@ -129,6 +133,7 @@ static size_t mm_physical_free_bytes(void)
 static void mm_query_meminfo(sys_meminfo_t *info)
 {
     if (info == NULL) {
+        KERNEL_ASSERT_MSG(info != NULL, "mm_query_meminfo NULL info");
         return;
     }
     size_t mem_total = mm_physical_total_bytes();
@@ -322,6 +327,7 @@ PTE *get_user_pte(uintptr_t pgdir, uintptr_t va, int create)
 uintptr_t alloc_page_helper(uintptr_t va, uintptr_t pgdir)
 {
     if (pgdir == 0) {
+        KERNEL_ASSERT_MSG(pgdir != 0, "alloc_page_helper NULL pgdir");
         return 0;
     }
 
@@ -359,6 +365,7 @@ uintptr_t alloc_page_helper(uintptr_t va, uintptr_t pgdir)
     // Track this allocation
     vm_space_t *space = vm_space_lookup(kva2pa(pgdir));
     if (space != NULL) {
+        KERNEL_ASSERT(space->pgdir_pa == kva2pa(pgdir));
         vm_track_page_alloc(space, ROUNDDOWN(va, PAGE_SIZE), new_page);
     }
 
@@ -393,6 +400,7 @@ void unmap_user_page(PTE *pgdir, uintptr_t va)
     uintptr_t kva = (uintptr_t)pa2kva(get_pa(pte[vpn0]));
     vm_space_t *space = vm_space_lookup(kva2pa((uintptr_t)pgdir));
     if (space != NULL) {
+        KERNEL_ASSERT(space->pgdir_pa == kva2pa((uintptr_t)pgdir));
         vm_track_forget(space, va);
     }
     freePage(kva);

@@ -1,3 +1,4 @@
+#include <os/assert_utils.h>
 #include <os/vm_manager.h>
 #include <os/mm.h>
 #include <os/kernel.h>
@@ -40,10 +41,12 @@ static inline uintptr_t swap_slot_block(int slot)
 /* Grab a free swap slot */
 static int swap_slot_alloc(void)
 {
+    KERNEL_ASSERT(CONFIG_SWAP_SLOT_PAGES > 0);
     for (int i = 0; i < CONFIG_SWAP_SLOT_PAGES; ++i) {
         if (swap_slot_bitmap[i] == 0) {
             swap_slot_bitmap[i] = 1;
             swap_slot_used++;
+            KERNEL_ASSERT(swap_slot_used <= CONFIG_SWAP_SLOT_PAGES);
             return i;
         }
     }
@@ -54,6 +57,8 @@ static int swap_slot_alloc(void)
 static void swap_slot_free(int slot)
 {
     if (slot < 0 || slot >= CONFIG_SWAP_SLOT_PAGES) {
+        KERNEL_ASSERT_MSG(slot >= 0 && slot < CONFIG_SWAP_SLOT_PAGES,
+                          "swap_slot_free invalid slot");
         return;
     }
     if (swap_slot_bitmap[slot] != 0) {
@@ -61,12 +66,16 @@ static void swap_slot_free(int slot)
         if (swap_slot_used > 0) {
             swap_slot_used--;
         }
+    } else {
+        KERNEL_ASSERT_MSG(0, "swap_slot_free double free");
     }
 }
 
 /* Issue a BIOS SD write for the victim page. */
 static int vm_write_slot(int slot, uintptr_t kva)
 {
+    KERNEL_ASSERT(slot >= 0 && slot < CONFIG_SWAP_SLOT_PAGES);
+    KERNEL_ASSERT(kva != 0);
     uintptr_t pa = kva2pa(kva);
     unsigned block = swap_slot_block(slot);
     int ret = bios_sd_write((unsigned)pa, SWAP_BLOCKS_PER_PAGE, block);
@@ -80,6 +89,8 @@ static int vm_write_slot(int slot, uintptr_t kva)
 /* Read a swapped-out page back into memory. */
 static int vm_read_slot(int slot, uintptr_t kva)
 {
+    KERNEL_ASSERT(slot >= 0 && slot < CONFIG_SWAP_SLOT_PAGES);
+    KERNEL_ASSERT(kva != 0);
     uintptr_t pa = kva2pa(kva);
     unsigned block = swap_slot_block(slot);
     int ret = bios_sd_read((unsigned)pa, SWAP_BLOCKS_PER_PAGE, block);
@@ -114,19 +125,31 @@ static vm_space_t *vm_space_head;
 /* Drop @space from the global singly linked list. */
 static void vm_space_detach(vm_space_t *space)
 {
+    if (space == NULL) {
+        KERNEL_ASSERT_MSG(space != NULL, "vm_space_detach NULL space");
+        return;
+    }
     vm_space_t **cur = &vm_space_head;
+    int detached = 0;
     while (*cur != NULL) {
         if (*cur == space) {
             *cur = space->next;
-            return;
+            detached = 1;
+            break;
         }
         cur = &(*cur)->next;
     }
+    KERNEL_ASSERT_MSG(detached, "vm_space_detach missing target");
 }
 
 /* Recursively free leaf tables and release book-keeping for each page. */
 static void vm_free_l3(vm_space_t *space, PTE *pte, uintptr_t base_va)
 {
+    if (space == NULL) {
+        KERNEL_ASSERT_MSG(space != NULL, "vm_free_l3 NULL space");
+        return;
+    }
+    KERNEL_ASSERT(space->pgdir_pa != 0);
     if (pte == NULL) {
         return;
     }
@@ -150,6 +173,11 @@ static void vm_free_l3(vm_space_t *space, PTE *pte, uintptr_t base_va)
 
 static void vm_free_l2(vm_space_t *space, PTE *pmd, uintptr_t base_va)
 {
+    if (space == NULL) {
+        KERNEL_ASSERT_MSG(space != NULL, "vm_free_l2 NULL space");
+        return;
+    }
+    KERNEL_ASSERT(space->pgdir_pa != 0);
     if (pmd == NULL) {
         return;
     }
@@ -177,8 +205,16 @@ static void vm_free_l2(vm_space_t *space, PTE *pmd, uintptr_t base_va)
 /* Tear down the user half of the page table and release the root page. */
 static void vm_pgtable_release(vm_space_t *space)
 {
-    if (space == NULL || space->pgdir_pa == 0 ||
-        space->pgdir_pa == PGDIR_PA) {
+    if (space == NULL) {
+        KERNEL_ASSERT_MSG(space != NULL, "vm_pgtable_release NULL space");
+        return;
+    }
+    if (space->pgdir_pa == 0) {
+        KERNEL_ASSERT_MSG(space->pgdir_pa != 0, "vm_pgtable_release missing pgdir");
+        return;
+    }
+    if (space->pgdir_pa == PGDIR_PA) {
+        KERNEL_ASSERT_MSG(space->pgdir_pa != PGDIR_PA, "vm_pgtable_release kernel pgdir");
         return;
     }
     PTE *pgdir = (PTE *)pa2kva(space->pgdir_pa);
@@ -211,6 +247,7 @@ static void vm_pgtable_release(vm_space_t *space)
 /* Find an existing vm_space for a given pgdir physical address. */
 vm_space_t *vm_space_lookup(uintptr_t pgdir_pa)
 {
+    KERNEL_ASSERT(pgdir_pa != 0);
     vm_space_t *cur = vm_space_head;
     while (cur != NULL) {
         if (cur->pgdir_pa == pgdir_pa) {
@@ -224,6 +261,8 @@ vm_space_t *vm_space_lookup(uintptr_t pgdir_pa)
 /* Allocate a fresh vm_space descriptor for a newly created pgdir. */
 vm_space_t *vm_space_create(uintptr_t pgdir_pa)
 {
+    KERNEL_ASSERT(pgdir_pa != 0);
+    KERNEL_ASSERT(pgdir_pa != PGDIR_PA);
     vm_space_t *space = (vm_space_t *)allocPage(1);  // TODO: Allocating one page for a single vm_space_t might be wasting space.
     if (space == NULL) {
         DEBUG_LOG("swap", "vm_space_create failed for pgdir=0x%lx\n", pgdir_pa);
@@ -241,6 +280,7 @@ vm_space_t *vm_space_create(uintptr_t pgdir_pa)
 void vm_space_get(vm_space_t *space)
 {
     if (space == NULL) {
+        KERNEL_ASSERT_MSG(space != NULL, "vm_space_get NULL space");
         return;
     }
     space->refcnt++;
@@ -250,8 +290,12 @@ void vm_space_get(vm_space_t *space)
 void vm_space_put(vm_space_t *space)
 {
     if (space == NULL || space->refcnt == 0) {
+        KERNEL_ASSERT_MSG(space != NULL, "vm_space_put NULL space");
+        KERNEL_ASSERT_MSG(space == NULL || space->refcnt > 0,
+                          "vm_space_put zero refcnt");
         return;
     }
+    KERNEL_ASSERT(space->refcnt > 0);
     space->refcnt--;
     if (space->refcnt > 0) {
         return;
@@ -281,6 +325,7 @@ static vm_page_record_t *vm_page_free_list;
 /* Lazily initialize the vm_page_record slab. */
 static void vm_page_pool_init(void)
 {
+    KERNEL_ASSERT(CONFIG_VM_MAX_TRACKED_PAGES > 0);
     if (vm_page_pool_ready) {
         return;
     }
@@ -305,6 +350,7 @@ static vm_page_record_t *vm_alloc_record(void)
     // Remove from free list
     vm_page_record_t *rec = vm_page_free_list;
     vm_page_free_list = rec->next;
+    KERNEL_ASSERT(rec != NULL);
 
     // Initialize the record
     memset(rec, 0, sizeof(*rec));
@@ -317,6 +363,7 @@ static vm_page_record_t *vm_alloc_record(void)
 static void vm_free_record(vm_page_record_t *rec)
 {
     if (rec == NULL) {
+        KERNEL_ASSERT_MSG(rec != NULL, "vm_free_record NULL");
         return;
     }
     rec->next = vm_page_free_list;
@@ -327,8 +374,11 @@ static void vm_free_record(vm_page_record_t *rec)
 static void vm_lru_add(vm_page_record_t *rec)
 {
     if (rec == NULL || (rec->flags & VM_PAGE_FLAG_RESIDENT)) {
+        KERNEL_ASSERT_MSG(rec != NULL, "vm_lru_add NULL record");
         return;
     }
+    KERNEL_ASSERT(rec->space != NULL);
+    KERNEL_ASSERT(rec->kva != 0);
     list_add_tail(&rec->lru_node, &vm_lru_list);
     rec->flags |= VM_PAGE_FLAG_RESIDENT;
     rec->space->resident_pages++;
@@ -339,8 +389,10 @@ static void vm_lru_add(vm_page_record_t *rec)
 static void vm_lru_remove(vm_page_record_t *rec)
 {
     if (rec == NULL || !(rec->flags & VM_PAGE_FLAG_RESIDENT)) {
+        KERNEL_ASSERT_MSG(rec != NULL, "vm_lru_remove NULL record");
         return;
     }
+    KERNEL_ASSERT(rec->space != NULL);
     list_del(&rec->lru_node);
     list_init(&rec->lru_node);
     rec->flags &= ~VM_PAGE_FLAG_RESIDENT;
@@ -356,8 +408,10 @@ static void vm_lru_remove(vm_page_record_t *rec)
 static vm_page_record_t *vm_track_find_locked(vm_space_t *space, uintptr_t va)
 {
     if (space == NULL) {
+        KERNEL_ASSERT_MSG(space != NULL, "vm_track_find_locked NULL space");
         return NULL;
     }
+    KERNEL_ASSERT(space->pgdir_pa != 0);
     uintptr_t aligned = ROUNDDOWN(va, PAGE_SIZE);
     vm_page_record_t *cur = space->page_list;
     while (cur != NULL) {
@@ -378,8 +432,10 @@ vm_page_record_t *vm_track_find(vm_space_t *space, uintptr_t va)
 int vm_track_page_alloc(vm_space_t *space, uintptr_t va, uintptr_t kva)
 {
     if (space == NULL) {
+        KERNEL_ASSERT_MSG(space != NULL, "vm_track_page_alloc NULL space");
         return 0;
     }
+    KERNEL_ASSERT(kva != 0);
     vm_page_record_t *rec = vm_track_find_locked(space, va);
     if (rec == NULL) { // If haven't been tracked, track it first
         rec = vm_alloc_record();
@@ -393,6 +449,7 @@ int vm_track_page_alloc(vm_space_t *space, uintptr_t va, uintptr_t kva)
         rec->next = space->page_list;
         space->page_list = rec;
     }
+    KERNEL_ASSERT(rec->space == space);
     rec->kva = kva;
     rec->swap_slot = -1;
     rec->flags &= ~VM_PAGE_FLAG_PINNED;
@@ -405,6 +462,7 @@ int vm_track_page_alloc(vm_space_t *space, uintptr_t va, uintptr_t kva)
 void vm_track_forget(vm_space_t *space, uintptr_t va)
 {
     if (space == NULL) {
+        KERNEL_ASSERT_MSG(space != NULL, "vm_track_forget NULL space");
         return;
     }
     uintptr_t aligned = ROUNDDOWN(va, PAGE_SIZE);
@@ -413,6 +471,7 @@ void vm_track_forget(vm_space_t *space, uintptr_t va)
         vm_page_record_t *rec = *cur;
         if (rec->va == aligned) {
             *cur = rec->next;
+            KERNEL_ASSERT(rec->space == space);
             vm_lru_remove(rec);
             if (rec->swap_slot >= 0) {
                 swap_slot_free(rec->swap_slot);
@@ -432,11 +491,13 @@ void vm_track_forget(vm_space_t *space, uintptr_t va)
 void vm_track_forget_all(vm_space_t *space)
 {
     if (space == NULL) {
+        KERNEL_ASSERT_MSG(space != NULL, "vm_track_forget_all NULL space");
         return;
     }
     vm_page_record_t *cur = space->page_list;
     while (cur != NULL) {
         vm_page_record_t *next = cur->next;
+        KERNEL_ASSERT(cur->space == space);
         vm_lru_remove(cur);
         if (cur->swap_slot >= 0) {
             swap_slot_free(cur->swap_slot);
@@ -472,6 +533,7 @@ static vm_page_record_t *vm_pick_victim(void)
         vm_page_record_t *rec =
             list_entry(node, vm_page_record_t, lru_node);
         if (!(rec->flags & VM_PAGE_FLAG_PINNED)) {
+            KERNEL_ASSERT(rec->space != NULL);
             return rec;
         }
         node = node->next;
@@ -485,12 +547,22 @@ int vm_swap_out_one(void)
     // Pick a victim
     vm_page_record_t *victim = vm_pick_victim();
     if (victim == NULL) {
+        KERNEL_ASSERT_MSG(victim != NULL, "vm_swap_out_one no victim");
         return -1;
     }
+    KERNEL_ASSERT(victim->space != NULL);
+    KERNEL_ASSERT(victim->space->pgdir_pa != 0);
+    KERNEL_ASSERT((victim->va & (PAGE_SIZE - 1)) == 0);
 
     uintptr_t pgdir_kva = (uintptr_t)pa2kva(victim->space->pgdir_pa);
     PTE *pte = get_user_pte(pgdir_kva, victim->va, 0);
-    if (pte == NULL || !get_attribute(*pte, _PAGE_PRESENT)) {
+    if (pte == NULL) {
+        KERNEL_ASSERT_MSG(pte != NULL, "vm_swap_out_one NULL pte");
+        return -1;
+    }
+    if (!get_attribute(*pte, _PAGE_PRESENT)) {
+        KERNEL_ASSERT_MSG(get_attribute(*pte, _PAGE_PRESENT),
+                          "vm_swap_out_one non-present pte");
         return -1;
     }
 
@@ -502,6 +574,7 @@ int vm_swap_out_one(void)
     }
 
     // Write page to SD slot
+    KERNEL_ASSERT(victim->kva != 0);
     if (vm_write_slot(slot, victim->kva) != 0) {
         swap_slot_free(slot);
         return -1;
@@ -531,11 +604,13 @@ int vm_swap_out_one(void)
 /* Keep evicting until we stay under the resident budget. */
 int vm_ensure_page_budget(void)
 {
+    KERNEL_ASSERT(CONFIG_VM_RESIDENT_LIMIT > 0);
     while (vm_resident_count >= CONFIG_VM_RESIDENT_LIMIT) {
         if (vm_swap_out_one() != 0) {
             return -1;
         }
     }
+    KERNEL_ASSERT(vm_resident_count < CONFIG_VM_RESIDENT_LIMIT);
     return 0;
 }
 
@@ -543,13 +618,18 @@ int vm_ensure_page_budget(void)
 int vm_swap_in_page(vm_space_t *space, uintptr_t va, PTE *pte)
 {
     if (space == NULL || pte == NULL) {
+        KERNEL_ASSERT_MSG(space != NULL, "vm_swap_in_page NULL space");
+        KERNEL_ASSERT_MSG(pte != NULL, "vm_swap_in_page NULL pte");
         return -1;
     }
+    KERNEL_ASSERT(space->pgdir_pa != 0);
     vm_page_record_t *rec = vm_track_find(space, va);
     if (rec == NULL || rec->swap_slot < 0) {
         DEBUG_LOG("swap", "vm_swap_in_page: missing swap record va=0x%lx\n", va);
         return -1;
     }
+    KERNEL_ASSERT(rec->space == space);
+    KERNEL_ASSERT(rec->swap_slot >= 0);
 
     // Swap out pages to make room
     if (vm_ensure_page_budget() != 0) {

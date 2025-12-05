@@ -1,5 +1,6 @@
 #include "os/sched.h"
 #include "type.h"
+#include <os/assert_utils.h>
 #include <os/irq.h>
 #include <os/lock.h>
 #include <os/kernel.h>
@@ -68,6 +69,7 @@ static void _secondary_core_init(uint64_t hart)
 int main(void)
 {
     uint64_t hart = get_current_cpu_id();
+    KERNEL_ASSERT(hart < NR_CPUS);
 
     // Initialization
     if (hart == 0) {
@@ -95,6 +97,7 @@ int main(void)
 
         // Start shell process
         pid_t shell_pid = do_exec("shell", 0, NULL);
+        KERNEL_ASSERT(shell_pid > 0);
         do_set_affinity(shell_pid, sched_all_cpu_mask());
     }
 

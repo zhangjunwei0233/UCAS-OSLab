@@ -6,7 +6,7 @@
 #include <os/kernel.h>
 #include <os/smp.h>
 #include <printk.h>
-#include <assert.h>
+#include <os/assert_utils.h>
 #include <csr.h>
 #include <os/debug_log.h>
 #include <os/vm_manager.h>
@@ -156,6 +156,7 @@ static void handle_page_fault(regs_context_t *reg, uint64_t stval, uint64_t scau
 
     if (get_attribute(*pte, _PAGE_SOFT) &&
         !get_attribute(*pte, _PAGE_PRESENT)) {  // Page swapped out
+        KERNEL_ASSERT(task->vm_space != NULL);
         if (vm_swap_in_page(task->vm_space, bad_va, pte) != 0) {
             page_fault_kill(reg, bad_va, scause, "swap-in failed");
             return;
@@ -198,5 +199,5 @@ void handle_other(regs_context_t *regs, uint64_t stval, uint64_t scause)
            regs->sstatus, regs->sbadaddr, regs->scause);
     printk("sepc: 0x%lx\n\r", regs->sepc);
     printk("tval: 0x%lx cause: 0x%lx\n", stval, scause);
-    assert(0);
+    KERNEL_ASSERT_MSG(0, "unhandled exception/interrupt");
 }

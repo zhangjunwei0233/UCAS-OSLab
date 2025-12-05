@@ -1,4 +1,6 @@
+#include <os/assert_utils.h>
 #include <os/kernel.h>
+#include <os/mm.h>
 #include <os/sched.h>
 #include <os/smp.h>
 #include <printk.h>
@@ -26,6 +28,7 @@ static tlb_cmd_t tlb_cmds[NR_CPUS];
 
 void smp_init(void)
 {
+    KERNEL_ASSERT(NR_CPUS > 0);
     smp_bkl_init();
 }
 
@@ -64,6 +67,7 @@ void wakeup_other_hart(void)
 void smp_mark_online(uint64_t hart)
 {
     if (hart >= NR_CPUS) {
+        KERNEL_ASSERT_MSG(hart < NR_CPUS, "smp_mark_online invalid hart id");
         return;
     }
     cpu_online[hart] = 1;
@@ -74,9 +78,11 @@ void smp_mark_online(uint64_t hart)
 static inline void smp_install_tlb_cmd(int hart, uintptr_t va)
 {
     if (hart >= NR_CPUS) {
+        KERNEL_ASSERT_MSG(hart < NR_CPUS, "smp_install_tlb_cmd invalid hart id");
         return;
     }
     tlb_cmd_t *cmd = &tlb_cmds[hart];
+    KERNEL_ASSERT(cmd != NULL);
     if (cmd->pending && cmd->va != (uintptr_t)(-1)) {
         cmd->va = (uintptr_t)(-1);
     } else if (!cmd->pending) {
@@ -94,6 +100,9 @@ void smp_tlb_broadcast(uintptr_t va)
      * the command in their soft interrupt handler before returning to user
      * mode.  This keeps remote cores from executing with stale translations.
      */
+    if (va != (uintptr_t)(-1)) {
+        KERNEL_ASSERT((va & (PAGE_SIZE - 1)) == 0);
+    }
     unsigned long targets = cpu_online_mask;
     uint64_t self = get_current_cpu_id();
     if (self < NR_CPUS) {
@@ -120,9 +129,11 @@ void smp_ipi_handle(void)
      */
     uint64_t hart = get_current_cpu_id();
     if (hart >= NR_CPUS) {
+        KERNEL_ASSERT_MSG(hart < NR_CPUS, "smp_ipi_handle invalid hart id");
         return;
     }
     tlb_cmd_t *cmd = &tlb_cmds[hart];
+    KERNEL_ASSERT(cmd != NULL);
     if (!cmd->pending) {
         return;
     }

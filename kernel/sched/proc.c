@@ -1,3 +1,4 @@
+#include <os/assert_utils.h>
 #include <os/sched.h>
 #include <asm/regs.h>
 #include <csr.h>
@@ -35,8 +36,10 @@ extern void ret_from_exception(void);
 
 static void _release_waiters(pcb_t *task)
 {
+    KERNEL_ASSERT(task != NULL);
     while (!list_empty(&task->wait_list)) {
         list_node_t *node = task->wait_list.next;
+        KERNEL_ASSERT(node != NULL);
         do_unblock(node);
     }
 }
@@ -44,6 +47,8 @@ static void _release_waiters(pcb_t *task)
 static int copy_user_args(int argc, char *argv_user[],
                           char *argv_kernel[], char arg_buf[][EXEC_MAX_ARG_LEN])
 {
+    KERNEL_ASSERT(argc >= 0);
+    KERNEL_ASSERT(argc <= EXEC_MAX_ARGC);
     if (argc == 0) {
         return 0;
     }
@@ -70,6 +75,7 @@ static int copy_user_args(int argc, char *argv_user[],
 
 static pcb_t *sched_alloc_pcb(void)
 {
+    KERNEL_ASSERT(NUM_MAX_TASK > 0);
     for (int i = 0; i < NUM_MAX_TASK; ++i) {
         if (pcb[i].pid == 0 || pcb[i].status == TASK_EXITED) {
             pcb_t *slot = &pcb[i];
@@ -96,6 +102,9 @@ static pcb_t *sched_alloc_pcb(void)
 static void init_pcb_stack(ptr_t kernel_stack, ptr_t user_stack, ptr_t entry_point,
                     pcb_t *task, reg_t arg0, reg_t arg1, reg_t arg2, reg_t arg3)
 {
+    KERNEL_ASSERT(kernel_stack != 0);
+    KERNEL_ASSERT(user_stack != 0);
+    KERNEL_ASSERT(task != NULL);
     regs_context_t *pt_regs =
         (regs_context_t *)(kernel_stack - sizeof(regs_context_t));
     memset(pt_regs, 0, sizeof(regs_context_t));
@@ -129,6 +138,10 @@ static ptr_t setup_user_stack(uintptr_t pgdir, ptr_t user_stack_top,
                               int argc, char *argv[],
                               reg_t *out_a0, reg_t *out_a1)
 {
+    KERNEL_ASSERT(out_a0 != NULL);
+    KERNEL_ASSERT(out_a1 != NULL);
+    KERNEL_ASSERT(argc >= 0);
+    KERNEL_ASSERT(argc <= EXEC_MAX_ARGC);
     ptr_t sp = user_stack_top;
     reg_t argv_user[EXEC_MAX_ARGC];
 
@@ -196,6 +209,8 @@ static ptr_t setup_user_stack(uintptr_t pgdir, ptr_t user_stack_top,
 // Activate satp on switch
 void sched_activate_satp(pcb_t *task)
 {
+    KERNEL_ASSERT(task != NULL);
+    KERNEL_ASSERT(task->pgdir_pa != 0);
     uint64_t asid = (uint64_t)task->pid & ((1ull << 16) - 1);
     uint64_t target =
         ((uint64_t)SATP_MODE_SV39 << SATP_MODE_SHIFT) |
@@ -209,7 +224,12 @@ void sched_activate_satp(pcb_t *task)
 // Release resources on exit
 void sched_terminate_task(pcb_t *task)
 {
-    if (task == NULL || sched_is_idle_task(task)) {
+    if (task == NULL) {
+        KERNEL_ASSERT_MSG(task != NULL, "terminate NULL task");
+        return;
+    }
+    if (sched_is_idle_task(task)) {
+        KERNEL_ASSERT_MSG(0, "terminate idle task");
         return;
     }
 
@@ -230,6 +250,7 @@ void sched_terminate_task(pcb_t *task)
 // Syscall handlers
 pid_t do_exec(char *name, int argc, char *argv[])
 {
+    KERNEL_ASSERT(current_running != NULL);
     if (name == NULL) {
         EXEC_LOG("do_exec: NULL name\n");
         return -1;
@@ -322,6 +343,7 @@ pid_t do_exec(char *name, int argc, char *argv[])
     new_task->cursor_x = 0;
     new_task->cursor_y = 0;
     new_task->wakeup_time = 0;
+    KERNEL_ASSERT(current_running != NULL);
     uint64_t inherit_mask = current_running->affinity_mask;
     if (inherit_mask == 0) {
         inherit_mask = sched_all_cpu_mask();
@@ -364,6 +386,7 @@ fail_exec:
 
 void do_exit(void)
 {
+    KERNEL_ASSERT(current_running != NULL);
     if (sched_is_idle_task(current_running)) {
         DEBUG_LOG("sched", "do_exit ignored for idle task\n");
         return;
@@ -375,6 +398,7 @@ void do_exit(void)
 
 int do_kill(pid_t pid)
 {
+    KERNEL_ASSERT(current_running != NULL);
     pcb_t *target = sched_find_pcb(pid);
     if (target == NULL || sched_is_idle_task(target)) {
         DEBUG_LOG("sched", "do_kill invalid pid=%d\n", pid);
@@ -397,6 +421,7 @@ int do_kill(pid_t pid)
 
 int do_waitpid(pid_t pid)
 {
+    KERNEL_ASSERT(current_running != NULL);
     if (pid <= 0) {
         DEBUG_LOG("sched", "do_waitpid invalid pid=%d\n", pid);
         return -1;
@@ -419,6 +444,7 @@ int do_waitpid(pid_t pid)
 
 void do_process_show(void)
 {
+    KERNEL_ASSERT(current_running != NULL);
     printk("[Process Table]:\n");
 
     for (int i = 0; i < NUM_MAX_TASK; ++i) {
@@ -457,6 +483,7 @@ void do_process_show(void)
 
 pid_t do_getpid(void)
 {
+    KERNEL_ASSERT(current_running != NULL);
     return current_running->pid;
 }
 
@@ -470,6 +497,7 @@ pid_t do_getpid(void)
 /* get stack top for thread with @pid */
 static inline uintptr_t _thread_stack_top(pid_t pid)
 {
+    KERNEL_ASSERT(pid > 0);
     uintptr_t offset = THREAD_STACK_SLOT * (uintptr_t)pid;
     if (THREAD_STACK_RESERVE + offset >= USER_STACK_ADDR) {
         return 0;
@@ -480,7 +508,13 @@ static inline uintptr_t _thread_stack_top(pid_t pid)
 // Create a new User stack mapping in current Page Table
 static ptr_t sched_map_thread_stack(pcb_t *task)
 {
-    if (task == NULL || task->pgdir_pa == 0) {
+    if (task == NULL) {
+        KERNEL_ASSERT_MSG(task != NULL, "sched_map_thread_stack NULL task");
+        DEBUG_LOG("thread", "sched_map_thread_stack invalid task\n");
+        return 0;
+    }
+    if (task->pgdir_pa == 0) {
+        KERNEL_ASSERT_MSG(task->pgdir_pa != 0, "thread stack map missing pgdir");
         DEBUG_LOG("thread", "sched_map_thread_stack invalid task\n");
         return 0;
     }
@@ -494,6 +528,7 @@ static ptr_t sched_map_thread_stack(pcb_t *task)
 
     uintptr_t base = user_stack_top - USER_STACK_PAGES * PAGE_SIZE;
     uintptr_t pgdir = (uintptr_t)pa2kva(task->pgdir_pa);
+    KERNEL_ASSERT(pgdir != 0);
 
     for (int i = 0; i < USER_STACK_PAGES; ++i) {
         uintptr_t va = base + (uintptr_t)i * PAGE_SIZE;
@@ -515,6 +550,7 @@ static ptr_t sched_map_thread_stack(pcb_t *task)
 // Syscall handlers
 pid_t do_thread_create(ptr_t entry_point, ptr_t arg)
 {
+    KERNEL_ASSERT(current_running != NULL);
     if (entry_point == 0) {
         DEBUG_LOG("thread", "do_thread_create invalid entry\n");
         return -1;
