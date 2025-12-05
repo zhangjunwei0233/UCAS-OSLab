@@ -35,6 +35,95 @@
 #define SHELL_BEGIN 20
 
 #define INPUT_BUFFER_LEN 50
+#define HISTORY_DEPTH 16
+
+static const char shell_prompt[] = "> root@UCAS_OS: ";
+
+static char history[HISTORY_DEPTH][INPUT_BUFFER_LEN];
+static int history_count;
+static int history_head;
+
+static void shell_print_prompt(void)
+{
+    printf("%s", shell_prompt);
+    sys_reflush();
+}
+
+static int shell_read_char_blocking(void)
+{
+    int ch;
+    while (1) {
+        ch = sys_getchar();
+        if (ch != -1) {
+            return ch;
+        }
+        sys_yield();
+    }
+}
+
+static void history_add(const char *cmd)
+{
+    if (cmd == NULL || cmd[0] == '\0') {
+        return;
+    }
+
+    size_t cmd_len = strlen(cmd);
+    size_t copy_len = cmd_len > INPUT_BUFFER_LEN - 1 ? INPUT_BUFFER_LEN - 1 : cmd_len;
+    int index;
+
+    if (history_count < HISTORY_DEPTH) {
+        index = (history_head + history_count) % HISTORY_DEPTH;
+        history_count++;
+    } else {
+        index = history_head;
+        history_head = (history_head + 1) % HISTORY_DEPTH;
+    }
+
+    memcpy((uint8_t*)history[index], (uint8_t*)cmd, copy_len);
+    history[index][copy_len] = '\0';
+}
+
+static const char *history_get(int index)
+{
+    if (index < 0 || index >= history_count) {
+        return NULL;
+    }
+
+    int real_index = (history_head + index) % HISTORY_DEPTH;
+    return history[real_index];
+}
+
+static void shell_render_line(const char *buffer, int buffer_len, int *display_len)
+{
+    printf("\r%s", shell_prompt);
+    printf("%s", buffer);
+    if (*display_len > buffer_len) {
+        int diff = *display_len - buffer_len;
+        for (int i = 0; i < diff; ++i) {
+            printf(" ");
+        }
+        for (int i = 0; i < diff; ++i) {
+            printf("\b");
+        }
+    }
+    *display_len = buffer_len;
+    sys_reflush();
+}
+
+static void shell_load_history_entry(char *buffer, int *len, int *display_len, int history_index)
+{
+    const char *entry = history_get(history_index);
+    if (entry == NULL) {
+        return;
+    }
+
+    size_t entry_len = strlen(entry);
+    entry_len = entry_len > INPUT_BUFFER_LEN - 1 ? INPUT_BUFFER_LEN - 1 : entry_len;
+    memcpy((uint8_t*)buffer, (uint8_t*)entry, entry_len);
+    buffer[entry_len] = '\0';
+    *len = (int)entry_len;
+    shell_render_line(buffer, *len, display_len);
+}
 
 static int parse_pid_arg(const char *arg, pid_t *pid_out)
 {
@@ -113,19 +202,40 @@ int main(void)
 
         int ch;
         // [P3-task1]: call syscall to read UART port
-        printf("> root@UCAS_OS: ");
-        while(1) {
+        shell_print_prompt();
+        int history_cursor = history_count;
+        int display_len = 0;
+        while (1) {
             ch = sys_getchar();
             if (ch == -1) {
-              sys_yield();
+                sys_yield();
+                continue;
             }
 
-            if (len == INPUT_BUFFER_LEN) {
-                printf("\nError: exceeded max input len!\n");
-                break;
-            }
-
-            if (ch == -1) {
+            if (ch == '\x1b') {
+                int next1 = shell_read_char_blocking();
+                if (next1 == '[') {
+                    int next2 = shell_read_char_blocking();
+                    if (next2 == 'A') { // Up
+                        if (history_cursor > 0) {
+                            history_cursor--;
+                            shell_load_history_entry(buffer, &len, &display_len,
+                                                     history_cursor);
+                        }
+                    } else if (next2 == 'B') { // Down
+                        if (history_cursor < history_count) {
+                            history_cursor++;
+                            if (history_cursor == history_count) {
+                                len = 0;
+                                buffer[0] = '\0';
+                                shell_render_line(buffer, len, &display_len);
+                            } else {
+                                shell_load_history_entry(buffer, &len, &display_len,
+                                                         history_cursor);
+                            }
+                        }
+                    }
+                }
                 continue;
             }
 
@@ -140,14 +250,39 @@ int main(void)
                 if (len > 0) {
                     len--;
                     printf("\b \b");
+                    display_len = len;
                 }
                 sys_reflush();
                 continue;
             }
 
+            if (len >= INPUT_BUFFER_LEN - 1) {
+                printf("\nError: exceeded max input len!\n");
+                sys_reflush();
+                len = 0;
+                buffer[0] = '\0';
+                break;
+            }
+
             buffer[len++] = ch;
             printf("%c", buffer[len-1]);
+            display_len = len;
             sys_reflush();
+        }
+
+        // Save command into history before parsing (unless empty)
+        if (len > 0) {
+            int command_len = len - 1;
+            int has_visible = 0;
+            for (int i = 0; i < command_len; ++i) {
+                if (!isspace((unsigned char)buffer[i])) {
+                    has_visible = 1;
+                    break;
+                }
+            }
+            if (has_visible) {
+                history_add(buffer);
+            }
         }
 
         // [P3-task1]: parse input

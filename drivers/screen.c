@@ -55,6 +55,10 @@ void screen_write_ch(char ch)
 
         current_running->cursor_x -= 1;
     }
+    else if (ch == '\r')
+    {
+        current_running->cursor_x = 0;
+    }
     else
     {
         new_screen[SCREEN_LOC(current_running->cursor_x, current_running->cursor_y)] = ch;
