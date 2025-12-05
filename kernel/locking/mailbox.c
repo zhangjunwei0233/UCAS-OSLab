@@ -4,6 +4,7 @@
 #include <os/list.h>
 #include <os/sched.h>
 #include <os/string.h>
+#include <os/uaccess.h>
 
 #include "lock_module.h"
 
@@ -176,11 +177,17 @@ int do_mbox_open(char *name)
         return -1;
     }
 
+    char kname[MAX_MBOX_LENGTH];
+    if (copy_user_string(name, kname, sizeof(kname)) != 0) {
+        KERNEL_ASSERT_MSG(0, "mailbox open copy_user_string failed");
+        return -1;
+    }
+
     int empty_idx = -1;
 
     for (int i = 0; i < MBOX_NUM; ++i) {
         mailbox_t *mb = &mboxes[i];
-        if (mb->valid && strcmp(mb->name, name) == 0) {
+        if (mb->valid && strcmp(mb->name, kname) == 0) {
             mb->ref_count++;
             _mbox_track_open(i, current_running);
             return i;
@@ -203,7 +210,7 @@ int do_mbox_open(char *name)
     mb->head = 0;
     mb->tail = 0;
     mb->data_count = 0;
-    strncpy(mb->name, name, MAX_MBOX_LENGTH - 1);
+    strncpy(mb->name, kname, MAX_MBOX_LENGTH - 1);
     mb->name[MAX_MBOX_LENGTH - 1] = '\0';
     _mbox_track_open(empty_idx, current_running);
     return empty_idx;
@@ -242,39 +249,48 @@ int do_mbox_send(int mbox_idx, void *msg, int msg_length)
         return 0;
     }
 
-    if (msg_length > MAX_MBOX_LENGTH) {
-        KERNEL_ASSERT_MSG(0, "mailbox send exceeds max length");
-        return -1;
-    }
-
     mailbox_t *mb = &mboxes[mbox_idx];
     KERNEL_ASSERT(mb != NULL);
-    uint8_t *src = (uint8_t *)msg;
-    int blocked = 0;
+    char *user_src = (char *)msg;
+    uint8_t staging[MAX_MBOX_LENGTH];
+    int remaining = msg_length;
+    int copied = 0;
 
-    while (1) {
+    while (remaining > 0) {
         if (!mb->valid) {
             KERNEL_ASSERT_MSG(0, "send on invalid mailbox");
             return -1;
         }
 
-        if (msg_length > MAX_MBOX_LENGTH - mb->data_count) {
+        if (mb->data_count >= MAX_MBOX_LENGTH) {
             KERNEL_ASSERT(current_running != NULL);
             do_block(&current_running->list, &mb->send_queue);
-            blocked++;
             do_scheduler();
             continue;
         }
 
-        for (int i = 0; i < msg_length; i++) {
-            mb->buffer[mb->tail] = src[i];
+        int can_write = MAX_MBOX_LENGTH - mb->data_count;
+        if (can_write > remaining) {
+            can_write = remaining;
+        }
+
+        if (copy_from_user(staging, user_src + copied, can_write) != 0) {
+            KERNEL_ASSERT_MSG(0, "mailbox send copy_from_user failed");
+            return -1;
+        }
+
+        for (int i = 0; i < can_write; i++) {
+            mb->buffer[mb->tail] = staging[i];
             mb->tail = (mb->tail + 1) % MAX_MBOX_LENGTH;
         }
-        mb->data_count += msg_length;
+        mb->data_count += can_write;
+        copied += can_write;
+        remaining -= can_write;
 
         _mbox_wake_waiter(&mb->recv_queue);
-        return blocked;
     }
+
+    return msg_length;
 }
 
 int do_mbox_recv(int mbox_idx, void *msg, int msg_length)
@@ -290,32 +306,47 @@ int do_mbox_recv(int mbox_idx, void *msg, int msg_length)
 
     mailbox_t *mb = &mboxes[mbox_idx];
     KERNEL_ASSERT(mb != NULL);
-    uint8_t *dst = (uint8_t *)msg;
-    int blocked = 0;
+    char *user_dst = (char *)msg;
+    uint8_t staging[MAX_MBOX_LENGTH];
+    int remaining = msg_length;
+    int copied = 0;
 
-    while (1) {
+    while (remaining > 0) {
         if (!mb->valid) {
             KERNEL_ASSERT_MSG(0, "recv on invalid mailbox");
             return -1;
         }
 
-        if (mb->data_count < msg_length) {
+        if (mb->data_count == 0) {
             KERNEL_ASSERT(current_running != NULL);
             do_block(&current_running->list, &mb->recv_queue);
-            blocked++;
             do_scheduler();
             continue;
         }
 
-        for (int i = 0; i < msg_length; i++) {
-            dst[i] = mb->buffer[mb->head];
+        int can_read = mb->data_count;
+        if (can_read > remaining) {
+            can_read = remaining;
+        }
+
+        for (int i = 0; i < can_read; i++) {
+            staging[i] = mb->buffer[mb->head];
             mb->head = (mb->head + 1) % MAX_MBOX_LENGTH;
         }
-        mb->data_count -= msg_length;
+        mb->data_count -= can_read;
+
+        if (copy_to_user(user_dst + copied, staging, can_read) != 0) {
+            KERNEL_ASSERT_MSG(0, "mailbox recv copy_to_user failed");
+            return -1;
+        }
+
+        copied += can_read;
+        remaining -= can_read;
 
         _mbox_wake_waiter(&mb->send_queue);
-        return blocked;
     }
+
+    return msg_length;
 }
 
 int mailbox_detach_blocked(pcb_t *task, int is_send)

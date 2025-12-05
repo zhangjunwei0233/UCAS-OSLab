@@ -13,6 +13,7 @@ vm_space_t *vm_space_lookup(uintptr_t pgdir_pa);
 int vm_track_page_alloc(vm_space_t *space, uintptr_t va, uintptr_t kva);
 vm_page_record_t *vm_track_find(vm_space_t *space, uintptr_t va);
 void vm_track_forget(vm_space_t *space, uintptr_t va);
+int vm_track_extract_page(vm_space_t *space, uintptr_t va, uintptr_t *out_kva);
 void vm_track_forget_all(vm_space_t *space);
 
 size_t vm_resident_pages(void);

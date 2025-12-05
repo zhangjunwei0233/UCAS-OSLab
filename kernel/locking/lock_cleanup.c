@@ -1,6 +1,7 @@
 #include <os/assert_utils.h>
 #include <os/lock_internal.h>
 #include <os/lock.h>
+#include <os/pipe.h>
 #include <os/sched.h>
 
 #include "lock_module.h"
@@ -29,6 +30,9 @@ int lock_detach_blocked_task(pcb_t *task)
     if (mailbox_detach_blocked(task, 0)) {
         return 1;
     }
+    if (pipe_detach_blocked_task(task)) {
+        return 1;
+    }
     return 0;
 }
 
@@ -43,4 +47,5 @@ void lock_release_dead_owner(pcb_t *task)
     do_mutex_release_owner(task->pid);
     semaphore_release_dead_owner(task);
     mailbox_release_dead_owner(task);
+    pipe_release_dead_owner(task);
 }

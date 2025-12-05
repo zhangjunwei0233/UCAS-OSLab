@@ -3,6 +3,7 @@
 #include <os/kernel.h>
 #include <os/lock.h>
 #include <os/mm.h>
+#include <os/pipe.h>
 #include <os/sched.h>
 #include <os/time.h>
 #include <screen.h>
@@ -47,4 +48,7 @@ void init_syscall_table(void)
     syscall[SYSCALL_MBOX_SEND]    = (long (*)())do_mbox_send;
     syscall[SYSCALL_MBOX_RECV]    = (long (*)())do_mbox_recv;
     syscall[SYSCALL_FREE_MEM]     = (long (*)())sys_print_memory_usage;
+    syscall[SYSCALL_PIPE_OPEN]    = (long (*)())do_pipe_open;
+    syscall[SYSCALL_PIPE_GIVE]    = (long (*)())do_pipe_give_pages;
+    syscall[SYSCALL_PIPE_TAKE]    = (long (*)())do_pipe_take_pages;
 }

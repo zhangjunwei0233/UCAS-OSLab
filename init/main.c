@@ -7,6 +7,7 @@
 #include <os/string.h>
 #include <os/time.h>
 #include <os/smp.h>
+#include <os/pipe.h>
 #include <os/init.h>
 #include <screen.h>
 #include <printk.h>
@@ -44,6 +45,7 @@ static void _boot_core_init(uint64_t hart)
     init_conditions();
     init_semaphores();
     init_mbox();
+    init_pipe();
     smp_init();
     printk("> [INIT] Lock mechanism initialization succeeded.\n");
 

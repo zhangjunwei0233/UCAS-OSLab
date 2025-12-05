@@ -462,6 +462,26 @@ vm_page_record_t *vm_track_find(vm_space_t *space, uintptr_t va)
     return vm_track_find_locked(space, va);
 }
 
+/* Remove one record from the tracking list (without touching metadata). */
+static vm_page_record_t *vm_track_unlink(vm_space_t *space, uintptr_t aligned)
+{
+    if (space == NULL) {
+        KERNEL_ASSERT_MSG(space != NULL, "vm_track_unlink NULL space");
+        return NULL;
+    }
+    vm_page_record_t **cur = &space->page_list;
+    while (*cur != NULL) {
+        vm_page_record_t *rec = *cur;
+        if (rec->va == aligned) {
+            *cur = rec->next;
+            rec->next = NULL;
+            return rec;
+        }
+        cur = &rec->next;
+    }
+    return NULL;
+}
+
 /* Create/update a tracking record whenever a new page frame is allocated. */
 int vm_track_page_alloc(vm_space_t *space, uintptr_t va, uintptr_t kva)
 {
@@ -500,25 +520,49 @@ void vm_track_forget(vm_space_t *space, uintptr_t va)
         return;
     }
     uintptr_t aligned = ROUNDDOWN(va, PAGE_SIZE);
-    vm_page_record_t **cur = &space->page_list;
-    while (*cur != NULL) {
-        vm_page_record_t *rec = *cur;
-        if (rec->va == aligned) {
-            *cur = rec->next;
-            KERNEL_ASSERT(rec->space == space);
-            vm_fifo_detach(rec);
-            if (rec->swap_slot >= 0) {
-                swap_slot_free(rec->swap_slot);
-                if (space->swapped_pages > 0) {
-                    space->swapped_pages--;
-                }
-                rec->swap_slot = -1;
-            }
-            vm_free_record(rec);
-            return;
-        }
-        cur = &rec->next;
+    vm_page_record_t *rec = vm_track_unlink(space, aligned);
+    if (rec == NULL) {
+        return;
     }
+    KERNEL_ASSERT(rec->space == space);
+    vm_fifo_detach(rec);
+    if (rec->swap_slot >= 0) {
+        swap_slot_free(rec->swap_slot);
+        if (space->swapped_pages > 0) {
+            space->swapped_pages--;
+        }
+        rec->swap_slot = -1;
+    }
+    vm_free_record(rec);
+}
+
+int vm_track_extract_page(vm_space_t *space, uintptr_t va, uintptr_t *out_kva)
+{
+    if (space == NULL || out_kva == NULL) {
+        KERNEL_ASSERT_MSG(space != NULL, "vm_track_extract_page NULL space");
+        KERNEL_ASSERT_MSG(out_kva != NULL, "vm_track_extract_page NULL out_kva");
+        return -1;
+    }
+    uintptr_t aligned = ROUNDDOWN(va, PAGE_SIZE);
+    vm_page_record_t *rec = vm_track_unlink(space, aligned);
+    if (rec == NULL) {
+        return -1;
+    }
+    if (!(rec->flags & VM_PAGE_FLAG_RESIDENT) ||
+        rec->kva == 0 ||
+        rec->swap_slot >= 0) {
+        /* Put the record back and abort. */
+        rec->next = space->page_list;
+        space->page_list = rec;
+        return -1;
+    }
+    vm_fifo_detach(rec);
+    uintptr_t kva = rec->kva;
+    rec->kva = 0;
+    rec->space = NULL;
+    vm_free_record(rec);
+    *out_kva = kva;
+    return 0;
 }
 
 /* Drop every tracking record associated with an address space. */
