@@ -29,6 +29,7 @@
 
 // Tracks SD swap slots (one bit per 4 KB page on disk).
 static uint8_t swap_slot_bitmap[CONFIG_SWAP_SLOT_PAGES];
+static size_t swap_slot_used;
 
 /* Convert a slot index into the SD block number. */
 static inline uintptr_t swap_slot_block(int slot)
@@ -42,6 +43,7 @@ static int swap_slot_alloc(void)
     for (int i = 0; i < CONFIG_SWAP_SLOT_PAGES; ++i) {
         if (swap_slot_bitmap[i] == 0) {
             swap_slot_bitmap[i] = 1;
+            swap_slot_used++;
             return i;
         }
     }
@@ -54,7 +56,12 @@ static void swap_slot_free(int slot)
     if (slot < 0 || slot >= CONFIG_SWAP_SLOT_PAGES) {
         return;
     }
-    swap_slot_bitmap[slot] = 0;
+    if (swap_slot_bitmap[slot] != 0) {
+        swap_slot_bitmap[slot] = 0;
+        if (swap_slot_used > 0) {
+            swap_slot_used--;
+        }
+    }
 }
 
 /* Issue a BIOS SD write for the victim page. */
@@ -81,6 +88,20 @@ static int vm_read_slot(int slot, uintptr_t kva)
                   slot, block);
     }
     return ret;
+}
+
+size_t vm_swap_total_bytes(void)
+{
+    return (size_t)CONFIG_SWAP_SLOT_PAGES * PAGE_SIZE;
+}
+
+size_t vm_swap_free_bytes(void)
+{
+    size_t used = swap_slot_used;
+    if (used > CONFIG_SWAP_SLOT_PAGES) {
+        used = CONFIG_SWAP_SLOT_PAGES;
+    }
+    return (size_t)(CONFIG_SWAP_SLOT_PAGES - used) * PAGE_SIZE;
 }
 
 /*=====================================================================*/

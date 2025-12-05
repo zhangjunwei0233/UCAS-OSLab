@@ -43,7 +43,7 @@ typedef struct vm_space
 #define VM_PAGE_FLAG_PINNED   (1u << 1) // temporarily unevictable (future use)
 
 #ifndef CONFIG_VM_RESIDENT_LIMIT
-#define CONFIG_VM_RESIDENT_LIMIT 64  // max simultaneously resident user pages
+#define CONFIG_VM_RESIDENT_LIMIT 2048  // max simultaneously resident user pages
 #endif
 
 #ifndef CONFIG_SWAP_SLOT_PAGES

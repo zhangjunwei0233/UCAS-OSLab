@@ -19,5 +19,7 @@ void vm_track_forget_all(vm_space_t *space);
 size_t vm_resident_pages(void);
 int vm_ensure_page_budget(void);
 int vm_swap_in_page(vm_space_t *space, uintptr_t va, PTE *pte);
+size_t vm_swap_total_bytes(void);
+size_t vm_swap_free_bytes(void);
 
 #endif /* __OS_VM_MANAGER_H__ */

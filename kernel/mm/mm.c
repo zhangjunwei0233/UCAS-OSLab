@@ -1,6 +1,7 @@
 #include <os/mm.h>
 #include <os/string.h>
 #include <os/debug_log.h>
+#include <os/uaccess.h>
 #include <os/vm_manager.h>
 
 /*==========================================================*/
@@ -15,7 +16,24 @@ typedef struct free_page
 
 // NOTE: A/C-core
 static ptr_t kernMemCurr = FREEMEM_KERNEL;
+static const ptr_t kernel_heap_end = KERNEL_VA_BASE + 0x60000000lu;
 static free_page_t *free_page_list = NULL;
+
+/* Get free mem size inside free list */
+static size_t mm_free_list_bytes(void)
+{
+    size_t bytes = 0;
+    size_t length = 0;
+    free_page_t *node = free_page_list;
+    while (node != NULL) {
+        bytes += PAGE_SIZE;
+        node = node->next;
+
+        length += 1;
+    }
+    DEBUG_LOG("mm", "free list long: %ul\n", length);
+    return bytes;
+}
 
 /*
  * Allocate @numPage number of pages, return the vaddr of the start
@@ -82,6 +100,139 @@ void *kmalloc(size_t size)
     ptr_t ret = ROUND(kernMemCurr, sizeof(long));
     kernMemCurr = ret + size;
     return (void *)ret;
+}
+
+/*==========================================================*/
+// Print Memroy Usage Info
+/*==========================================================*/
+
+/* Get Total available physical mem size */
+static size_t mm_physical_total_bytes(void)
+{
+    if (kernel_heap_end <= FREEMEM_KERNEL) {
+        return 0;
+    }
+    return (size_t)(kernel_heap_end - FREEMEM_KERNEL);
+}
+
+/* Get free physical mem size */
+static size_t mm_physical_free_bytes(void)
+{
+    size_t free_bytes = 0;
+    if (kernel_heap_end > kernMemCurr) {
+        free_bytes += (size_t)(kernel_heap_end - kernMemCurr);
+    }
+    free_bytes += mm_free_list_bytes();
+    return free_bytes;
+}
+
+static void mm_query_meminfo(sys_meminfo_t *info)
+{
+    if (info == NULL) {
+        return;
+    }
+    size_t mem_total = mm_physical_total_bytes();
+    size_t mem_free = mm_physical_free_bytes();
+    if (mem_free > mem_total) {
+        mem_free = mem_total;
+    }
+    info->mem_total = mem_total;
+    info->mem_free = mem_free;
+    info->mem_used = mem_total - mem_free;
+
+    size_t swap_total = vm_swap_total_bytes();
+    size_t swap_free = vm_swap_free_bytes();
+    if (swap_free > swap_total) {
+        swap_free = swap_total;
+    }
+    info->swap_total = swap_total;
+    info->swap_free = swap_free;
+    info->swap_used = swap_total - swap_free;
+}
+
+static void print_spaces(int count)
+{
+    for (int i = 0; i < count; ++i) {
+        printk(" ");
+    }
+}
+
+static size_t count_digits(size_t value)
+{
+    size_t digits = 1;
+    while (value >= 10) {
+        value /= 10;
+        digits++;
+    }
+    return digits;
+}
+
+static void print_mem_cell(size_t value, int human_readable, int width)
+{
+    size_t printed = 0;
+    if (!human_readable) {
+        printk("%lu", (unsigned long)value);
+        printed = count_digits(value);
+    } else {
+        static const char *units[] = {"B", "KB", "MB", "GB", "TB"};
+        size_t display = value;
+        int unit = 0;
+        while (display >= 1024 && unit < 4) {
+            display = (display + 512) / 1024;
+            unit++;
+        }
+        printk("%lu %s", (unsigned long)display, units[unit]);
+        printed = count_digits(display) + 1 + strlen(units[unit]);
+    }
+
+    if (printed < (size_t)width) {
+        print_spaces(width - (int)printed);
+    }
+}
+
+static void print_meminfo_row(const char *label, size_t total, size_t used,
+                              size_t free_value, int human_readable)
+{
+    int label_width = 8;
+    int pad = label_width - (int)strlen(label);
+    printk("%s", label);
+    if (pad > 0) {
+        print_spaces(pad);
+    }
+    print_spaces(4);
+    print_mem_cell(total, human_readable, 14);
+    print_spaces(2);
+    print_mem_cell(used, human_readable, 14);
+    print_spaces(2);
+    print_mem_cell(free_value, human_readable, 14);
+    printk("\n");
+}
+
+static void print_header_cell(const char *text, int width)
+{
+    size_t len = strlen(text);
+    printk("%s", text);
+    if (len < (size_t)width) {
+        print_spaces((int)(width - len));
+    }
+}
+
+long sys_print_memory_usage(int human)
+{
+    sys_meminfo_t info;
+    mm_query_meminfo(&info);
+
+    print_spaces(8);
+    print_spaces(4);
+    print_header_cell("total", 14);
+    print_spaces(2);
+    print_header_cell("used", 14);
+    print_spaces(2);
+    print_header_cell("free", 14);
+    printk("\n");
+    print_meminfo_row("Mem:", info.mem_total, info.mem_used, info.mem_free, human);
+    print_meminfo_row("Swap:", info.swap_total, info.swap_used, info.swap_free, human);
+    return 0;
 }
 
 /*==========================================================*/
@@ -246,16 +397,4 @@ void unmap_user_page(PTE *pgdir, uintptr_t va)
     }
     freePage(kva);
     pte[vpn0] = 0;
-}
-
-uintptr_t shm_page_get(int key)
-{
-    // TODO [P4-task4] shm_page_get:
-    (void)key;
-    return 0;
-}
-
-void shm_page_dt(uintptr_t addr)
-{
-    // TODO [P4-task4] shm_page_dt:
 }

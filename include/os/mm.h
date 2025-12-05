@@ -42,6 +42,16 @@
 #define ROUND(a, n)     (((((uint64_t)(a))+(n)-1)) & ~((n)-1))
 #define ROUNDDOWN(a, n) (((uint64_t)(a)) & ~((n)-1))
 
+typedef struct sys_meminfo
+{
+    size_t mem_total;
+    size_t mem_used;
+    size_t mem_free;
+    size_t swap_total;
+    size_t swap_used;
+    size_t swap_free;
+} sys_meminfo_t;
+
 extern ptr_t allocPage(int numPage);
 // TODO [P4-task1] */
 void freePage(ptr_t baseAddr);
@@ -64,6 +74,7 @@ extern void share_pgtable(uintptr_t dest_pgdir, uintptr_t src_pgdir);
 extern PTE *get_user_pte(uintptr_t pgdir, uintptr_t va, int create);
 extern uintptr_t alloc_page_helper(uintptr_t va, uintptr_t pgdir);
 extern void unmap_user_page(PTE *pgdir, uintptr_t va);
+long sys_print_memory_usage(int human);
 
 // TODO [P4-task4]: shm_page_get/dt */
 uintptr_t shm_page_get(int key);

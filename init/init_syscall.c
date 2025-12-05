@@ -2,6 +2,7 @@
 #include <os/init.h>
 #include <os/kernel.h>
 #include <os/lock.h>
+#include <os/mm.h>
 #include <os/sched.h>
 #include <os/time.h>
 #include <screen.h>
@@ -48,4 +49,5 @@ void init_syscall_table(void)
     syscall[SYSCALL_MBOX_CLOSE]   = (long (*)())do_mbox_close;
     syscall[SYSCALL_MBOX_SEND]    = (long (*)())do_mbox_send;
     syscall[SYSCALL_MBOX_RECV]    = (long (*)())do_mbox_recv;
+    syscall[SYSCALL_FREE_MEM]     = (long (*)())sys_print_memory_usage;
 }

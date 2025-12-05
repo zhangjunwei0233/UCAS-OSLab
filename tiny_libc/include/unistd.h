@@ -66,7 +66,7 @@ int sys_mbox_send(int mbox_idx, void *msg, int msg_length);
 int sys_mbox_recv(int mbox_idx, void *msg, int msg_length);
 
 /* TODO: [P4 task4] free memory*/
-size_t sys_free_mem(void);
+int sys_free_mem(int human);
 /* TODO: [P4 task5] pipe*/
 int sys_pipe_open(const char *name);
 long sys_pipe_give_pages(int pipe_idx, void *src, size_t length);

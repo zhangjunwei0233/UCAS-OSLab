@@ -1,3 +1,4 @@
+#include <assert.h>
 #include <stddef.h>
 #include <syscall.h>
 #include <stdint.h>
@@ -270,10 +271,9 @@ int sys_mbox_recv(int mbox_idx, void *msg, int msg_length)
                           (long)msg, msg_length, IGNORE, IGNORE);
 }
 
-size_t sys_free_mem(void)
+int sys_free_mem(int human)
 {
-    return (size_t)invoke_syscall(SYSCALL_FREE_MEM, IGNORE, IGNORE,
-                                  IGNORE, IGNORE, IGNORE);
+    return invoke_syscall(SYSCALL_FREE_MEM, human, IGNORE, IGNORE, IGNORE, IGNORE);
 }
 
 int sys_pipe_open(const char *name)

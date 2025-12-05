@@ -243,3 +243,13 @@ to the char buffer. The pointer points to User Space, potentially causing the pr
 
 My solution is to and new entry and ret point for nested kernel traps, which does not switch stack, and lock kernel
 Then redirect STVEC to this entry on entering user entry, and restore STVEC when returning from user entry.
+
+## Task 4: Free cmd
+
+### Tasks finished
+
+- [x] Add functions inside `mm.c` to query mem info.
+- [x] Add functions inside `vm_manager.c` to query swap info.
+- [x] Prepare syscall `sys_get_free_memory` to query these info from user space.
+- [x] Added `free` cmd in `shell.c`
+

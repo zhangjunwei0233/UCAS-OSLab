@@ -180,6 +180,18 @@ int main(void)
             sys_clear();
             sys_move_cursor(0, SHELL_BEGIN);
             printf("------------------- COMMAND -------------------\n");
+        } else if (strcmp(argv[0], "free") == 0) {
+            if (argc > 2) {
+                printf("Usage: free [-h]\n");
+            } else if (argc == 2) {
+                if (strcmp(argv[1], "-h") != 0) {
+                    printf("Usage: free [-h]\n");
+                } else {
+                    sys_free_mem(1);
+                }
+            } else {
+                sys_free_mem(0);
+            }
         } else if (strcmp(argv[0], "exec") == 0) {
             if (argc < 2) {
                 printf("Usage: exec <program> [args...] [&]\n");
