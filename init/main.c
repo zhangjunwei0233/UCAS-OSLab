@@ -41,7 +41,7 @@ static void _boot_core_init(uint64_t hart)
 
     // Read Flatten Device Tree (｡•ᴗ-)_
     time_base = bios_read_fdt(TIMEBASE);
-    e1000 = (volatile uint8_t *)bios_read_fdt(EHTERNET_ADDR);
+    e1000 = (volatile uint8_t *)bios_read_fdt(ETHERNET_ADDR);
     uint64_t plic_addr = bios_read_fdt(PLIC_ADDR);
     uint32_t nr_irqs = (uint32_t)bios_read_fdt(NR_IRQS);
     printk("> [INIT] e1000: %lx, plic_addr: %lx, nr_irqs: %lx.\n", e1000, plic_addr, nr_irqs);

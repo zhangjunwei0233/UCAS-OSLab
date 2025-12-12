@@ -45,7 +45,7 @@ typedef struct vm_space
 #define VM_PAGE_FLAG_PINNED   (1u << 1) // temporarily unevictable (future use)
 
 #ifndef CONFIG_VM_RESIDENT_LIMIT_PER_PROCESS
-#define CONFIG_VM_RESIDENT_LIMIT_PER_PROCESS 64  // per-process resident budget
+#define CONFIG_VM_RESIDENT_LIMIT_PER_PROCESS 1024  // per-process resident budget
 #endif
 
 #ifndef CONFIG_SWAP_SLOT_PAGES
