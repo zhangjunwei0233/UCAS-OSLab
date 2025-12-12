@@ -71,6 +71,10 @@ int sys_free_mem(int human);
 int sys_pipe_open(const char *name);
 long sys_pipe_give_pages(int pipe_idx, void *src, size_t length);
 long sys_pipe_take_pages(int pipe_idx, void *dst, size_t length);
+
+/* TODO: [P5-task5] net send and recv */
+int sys_net_send(void *txpacket, int length);
+int sys_net_recv(void *rxbuffer, int pkt_num, int *pkt_lens);
 /************************************************************/
 
 #endif
