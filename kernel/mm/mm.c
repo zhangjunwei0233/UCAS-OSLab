@@ -32,7 +32,6 @@ static size_t mm_free_list_bytes(void)
 
         length += 1;
     }
-    DEBUG_LOG("mm", "free list long: %ul\n", length);
     return bytes;
 }
 

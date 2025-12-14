@@ -2,6 +2,7 @@
 #include <e1000.h>
 #include <type.h>
 #include <os/debug_log.h>
+#include <os/net.h>
 #include <os/sched.h>
 #include <os/string.h>
 #include <os/list.h>
@@ -52,7 +53,44 @@ int do_net_recv(void *rxbuffer, int pkt_num, int *pkt_lens)
     // [p5-task2] Receive one network packet via e1000 device
     // [p5-task3] Call do_block when there is no packet on the way
 
-    return 0;  // Bytes it has received
+    KERNEL_ASSERT_MSG(rxbuffer != NULL, "do_net_recv: rxbuffer is NULL.");
+    KERNEL_ASSERT_MSG(pkt_lens != NULL, "do_net_recv: pkt_lens is NULL.");
+
+    uint8_t *user_buf = (uint8_t *)rxbuffer;
+    int lengths[pkt_num];
+    memset(lengths, 0, sizeof(lengths));
+    char staging[RX_PKT_SIZE];
+
+    size_t user_offset = 0;
+    int received = 0;
+
+    // Try to receive pkt_num of packages
+    while (received < pkt_num) {
+        int len = e1000_poll(staging);
+        if (len == 0) {
+            do_scheduler();
+            continue;
+        }
+
+        if (copy_to_user(user_buf + user_offset, staging, len) != 0) {
+            DEBUG_LOG("net", "do_net_recv: copy_to_user failed idx=%d len=%d",
+                      received, len);
+            return -1;
+        }
+
+        lengths[received] = len;
+        user_offset += len;
+        ++received;
+    }
+
+    // Copy length infomation to user
+    if (copy_to_user(pkt_lens, lengths, sizeof(int) * pkt_num) != 0) {
+        DEBUG_LOG("net", "do_net_recv: copy_to_user lengths failed pkt_num=%d",
+                  pkt_num);
+        return -1;
+    }
+
+    return (int)user_offset;  // Bytes it has received
 }
 
 void net_handle_irq(void)
