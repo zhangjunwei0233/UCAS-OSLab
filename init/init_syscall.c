@@ -3,6 +3,7 @@
 #include <os/kernel.h>
 #include <os/lock.h>
 #include <os/mm.h>
+#include <os/net.h>
 #include <os/pipe.h>
 #include <os/sched.h>
 #include <os/time.h>
@@ -51,4 +52,5 @@ void init_syscall_table(void)
     syscall[SYSCALL_PIPE_OPEN]    = (long (*)())do_pipe_open;
     syscall[SYSCALL_PIPE_GIVE]    = (long (*)())do_pipe_give_pages;
     syscall[SYSCALL_PIPE_TAKE]    = (long (*)())do_pipe_take_pages;
+    syscall[SYSCALL_NET_SEND]     = (long (*)())do_net_send;
 }
