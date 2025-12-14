@@ -12,6 +12,20 @@
 static LIST_HEAD(send_block_queue);
 static LIST_HEAD(recv_block_queue);
 
+static void net_block_current(list_head *queue)
+{
+    do_block(&current_running->list, queue);
+    do_scheduler();
+}
+
+static void net_unblock_queue(list_head *queue)
+{
+    while (!list_empty(queue)) {
+        list_node_t *node = queue->next;
+        do_unblock(node);
+    }
+}
+
 int do_net_send(void *txpacket, int length)
 {
     // [p5-task1] Transmit one network packet via e1000 device
@@ -37,7 +51,7 @@ int do_net_send(void *txpacket, int length)
             if (sent == 0) { // Descriptor queue full
                 // [p5-task3] Call do_block when e1000 transmit queue is full
                 // [p5-task4] Enable TXQE interrupt if transmit queue is full
-                do_scheduler();
+                net_block_current(&send_block_queue);
             }
         }
 
@@ -57,8 +71,6 @@ int do_net_recv(void *rxbuffer, int pkt_num, int *pkt_lens)
     KERNEL_ASSERT_MSG(pkt_lens != NULL, "do_net_recv: pkt_lens is NULL.");
 
     uint8_t *user_buf = (uint8_t *)rxbuffer;
-    int lengths[pkt_num];
-    memset(lengths, 0, sizeof(lengths));
     char staging[RX_PKT_SIZE];
 
     size_t user_offset = 0;
@@ -68,26 +80,27 @@ int do_net_recv(void *rxbuffer, int pkt_num, int *pkt_lens)
     while (received < pkt_num) {
         int len = e1000_poll(staging);
         if (len == 0) {
-            do_scheduler();
+            net_block_current(&recv_block_queue);
             continue;
         }
 
+        // Copy frame to user space
         if (copy_to_user(user_buf + user_offset, staging, len) != 0) {
             DEBUG_LOG("net", "do_net_recv: copy_to_user failed idx=%d len=%d",
                       received, len);
             return -1;
         }
 
-        lengths[received] = len;
+        // Copy length to user space
+        if (copy_to_user((uint8_t *)pkt_lens + received * sizeof(int),
+                         &len, sizeof(int)) != 0) {
+            DEBUG_LOG("net", "do_net_recv: copy_to_user lens failed idx=%d",
+                      received);
+            return -1;
+        }
+
         user_offset += len;
         ++received;
-    }
-
-    // Copy length infomation to user
-    if (copy_to_user(pkt_lens, lengths, sizeof(int) * pkt_num) != 0) {
-        DEBUG_LOG("net", "do_net_recv: copy_to_user lengths failed pkt_num=%d",
-                  pkt_num);
-        return -1;
     }
 
     return (int)user_offset;  // Bytes it has received
@@ -96,4 +109,21 @@ int do_net_recv(void *rxbuffer, int pkt_num, int *pkt_lens)
 void net_handle_irq(void)
 {
     // [p5-task4] Handle interrupts from network device
+    uint32_t causes = e1000_read_reg(e1000, E1000_ICR);
+    if (causes == 0) {
+        return;
+    }
+
+    if (causes & E1000_ICR_TXQE) {
+        net_unblock_queue(&send_block_queue);
+    }
+    if (causes & E1000_ICR_RXDMT0) {
+        net_unblock_queue(&recv_block_queue);
+    }
+
+    uint32_t unexpected = causes & ~(E1000_ICR_TXQE | E1000_ICR_RXDMT0 | E1000_ICR_RXT0);
+    if (unexpected != 0) {
+        DEBUG_LOG("net", "net_handle_irq: unexpected ICR=0x%x", unexpected);
+        KERNEL_ASSERT(0);
+    }
 }

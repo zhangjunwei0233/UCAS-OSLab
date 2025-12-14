@@ -14,6 +14,7 @@
 #include <screen.h>
 #include <e1000.h>
 #include <printk.h>
+#include <plic.h>
 
 #define VERSION_BUF 50
 
@@ -65,9 +66,10 @@ static void _boot_core_init(uint64_t hart)
     init_exception();
     printk("> [INIT] Interrupt processing initialization succeeded.\n");
 
-    // TODO: [p5-task4] Init plic
-    // plic_init(plic_addr, nr_irqs);
-    // printk("> [INIT] PLIC initialized successfully. addr = 0x%lx, nr_irqs=0x%x\n", plic_addr, nr_irqs);
+    // [p5-task4] Init plic
+    KERNEL_ASSERT(plic_init(plic_addr, nr_irqs) == 0);
+    printk("> [INIT] PLIC initialized successfully. addr = 0x%lx, nr_irqs=0x%x\n",
+           plic_addr, nr_irqs);
 
     // Init network device
     e1000_init();
@@ -100,7 +102,7 @@ int main(void)
         _secondary_core_init(hart);
     }
 
-    // Register STVEC and setup SSIE, STIE
+    // Register STVEC and setup SSIE, STIE, SEIE
     setup_exception();
 
     // Turn on timer and setup SSTATUS

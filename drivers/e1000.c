@@ -127,6 +127,14 @@ static void e1000_configure_rx(void)
     /* [p5-task4] Enable RXDMT0 Interrupt */
 }
 
+static void e1000_enable_interrupts(void)
+{
+    /* [p5-task3] Enable TXQE and RXDMT0 interrupts */
+    e1000_write_reg(e1000, E1000_IMC, 0xffffffff);
+    e1000_write_reg(e1000, E1000_ICR, 0xffffffff);
+    e1000_write_reg(e1000, E1000_IMS, E1000_IMS_TXQE | E1000_IMS_RXDMT0);
+}
+
 /**
  * e1000_init - Initialize e1000 device and descriptors
  **/
@@ -140,6 +148,9 @@ void e1000_init(void)
 
     /* Configure E1000 Rx Unit */
     e1000_configure_rx();
+
+    /* [p5-task3] Enable interrupt delivery */
+    e1000_enable_interrupts();
 }
 
 /**

@@ -10,6 +10,8 @@
 #include <csr.h>
 #include <os/debug_log.h>
 #include <os/vm_manager.h>
+#include <plic.h>
+#include <os/net.h>
 
 /*=========================================================================*/
 // Global handlers
@@ -50,7 +52,7 @@ void init_exception()
     irq_table[IRQC_S_TIMER] = handle_irq_timer;
     irq_table[IRQC_M_TIMER] = handle_other;
     irq_table[IRQC_U_EXT]   = handle_other;
-    irq_table[IRQC_S_EXT]   = handle_other;
+    irq_table[IRQC_S_EXT]   = handle_irq_ext;
     irq_table[IRQC_M_EXT]   = handle_other;
 }
 
@@ -101,8 +103,24 @@ static void handle_irq_soft(regs_context_t *regs, uint64_t stval, uint64_t scaus
 /*=========================================================================*/
 void handle_irq_ext(regs_context_t *regs, uint64_t stval, uint64_t scause)
 {
-    // TODO: [p5-task4] external interrupt handler.
-    // Note: plic_claim and plic_complete will be helpful ...
+    DEBUG_LOG("irq", "received an external interrupt.");
+
+    uint32_t hwirq = plic_claim();
+    if (hwirq == 0) {
+        return;
+    }
+
+    switch (hwirq) {
+        case PLIC_E1000_QEMU_IRQ:
+        case PLIC_E1000_PYNQ_IRQ:
+            net_handle_irq();
+            break;
+        default:
+            handle_other(regs, stval, scause);
+            break;
+    }
+
+    plic_complete(hwirq);
 }
 
 /*=========================================================================*/
