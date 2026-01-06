@@ -10,6 +10,7 @@
 #include <os/pipe.h>
 #include <os/init.h>
 #include <os/ioremap.h>
+#include <os/fs.h>
 #include <sys/syscall.h>
 #include <screen.h>
 #include <e1000.h>
@@ -71,9 +72,9 @@ static void _boot_core_init(uint64_t hart)
     printk("> [INIT] PLIC initialized successfully. addr = 0x%lx, nr_irqs=0x%x\n",
            plic_addr, nr_irqs);
 
-    // Init network device
-    e1000_init();
-    printk("> [INIT] E1000 device initialized successfully.\n");
+    // Init network device (Temporarily disabled for prj6)
+    // e1000_init();
+    // printk("> [INIT] E1000 device initialized successfully.\n");
 
     // Init system call table (0_0)
     init_syscall_table();
@@ -82,6 +83,9 @@ static void _boot_core_init(uint64_t hart)
     // Init screen (QAQ)
     init_screen();
     printk("> [INIT] SCREEN initialization succeeded.\n");
+
+    // Init filesystem
+    fs_init();
 }
 
 static void _secondary_core_init(uint64_t hart)

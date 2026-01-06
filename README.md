@@ -1,0 +1,85 @@
+# Project 6
+
+## Task 1: Realization of a physical file system
+
+### 1. File System Design
+
+In my design, file system start at hard disk offset 0x00100000 (512MiB) and has a total of 0x00100000 sectors (512MiB).
+The physical layout of my file system is as follows (defined in `include/os/fs.h`):
+
+- sector            0: SuperBlock
+- sector            1: Inode Map
+- sector   2~257(256): Sector Map (Index a total of 1Mi sectors)
+- sector 258~769(512): Inode Table (One sector contains 8 inodes, thus all 512*8 inodes match 1 Inode Map block)
+- sector         770~: Data blocks
+
+The data structure of file systems are defined as:
+
+```C
+typedef struct superblock {
+    uint32_t magic;
+    uint32_t start_sector;
+    uint32_t total_sectors;
+    uint32_t block_size;
+    uint32_t inode_map_offset;
+    uint32_t inode_map_sectors;
+    uint32_t sector_map_offset;
+    uint32_t sector_map_sectors;
+    uint32_t inode_table_offset;
+    uint32_t inode_table_sectors;
+    uint32_t data_block_offset;
+    uint32_t data_block_sectors;
+    uint32_t inode_entry_size;
+    uint32_t dentry_size;
+    uint32_t max_inodes;
+    uint32_t max_blocks;
+    uint8_t  reserved[512 - 16 * sizeof(uint32_t)];
+} superblock_t;
+```
+
+```C
+typedef struct inode { // A total of 64B
+    uint32_t ino;
+    uint32_t type;
+    uint32_t size;
+    uint32_t nlink;
+    uint32_t block_cnt;
+    uint32_t direct[FS_MAX_FILE_BLOCKS];
+    uint32_t indirect;
+    uint32_t ctime;
+    uint32_t mtime;
+} inode_t;
+```
+
+```C
+typedef struct dentry {
+    uint32_t ino;
+    uint16_t type;
+    uint16_t name_len;
+    char name[FS_MAX_NAME_LEN];
+} dentry_t;
+```
+
+### 2. File System Integration with current OS
+
+#### Implement handlers inside `fs.c`
+
+- `fs_init`: Try to load the FS to memory, if fails, calls `do_mkfs` to create one.
+- `do_mkfs`: Make file system. Initialize fs metadata, create root dir and write fs to disk, then set the working dir of current process to root.
+- `do_statfs`: Print file system sector usage info
+- `do_cd`: Change working dir of current process. Supports both relative and abs path
+- `do_mkdir`: Create a directory under current dir.
+- `do_rmdir`: Remove a directory and release resources (Doesn't support recursive deletion).
+- `do_ls`: List current dir (doesn't support -l option for now)
+
+#### Initialization
+
+During boot, the main core calls `fs_init()` to try to initialize a file systems. This function tries to load file system
+metadata from superblock, and calls `do_mkfs()` on fail. Signal of whether a valid file system is in use is preserved inside
+a static variable in `kernel/fs/fs.c`
+
+#### Process management
+
+A new `cwd_ino` field is added to PCB blocks (`include/os/sched.h`) to track the working dir of each process. Is is
+initialized to `FS_ROOT_INO` on create and is inherited during exec.
+

@@ -204,7 +204,7 @@ $(ELF_CREATEIMAGE): $(SRC_CREATEIMAGE)
 
 image: $(ELF_CREATEIMAGE) $(ELF_BOOT) $(ELF_MAIN) $(ELF_USER)
 	cd $(DIR_BUILD) && ./$(<F) --extended $(filter-out $(<F), $(^F))
-	# @echo "[image] Padding swap space (64MiB) for QEMU swap tests..."
-	# dd if=/dev/zero of=$(DIR_BUILD)/image oflag=append conv=notrunc bs=512M count=1
+	@echo "[image] Padding filesystem backing storage (1GiB)..."
+	dd if=/dev/zero of=$(DIR_BUILD)/image oflag=append conv=notrunc bs=512M count=2
 
 .PHONY: image

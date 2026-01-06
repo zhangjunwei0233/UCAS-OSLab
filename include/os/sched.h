@@ -100,6 +100,7 @@ typedef struct pcb
     /* Page Table physical address */
     uintptr_t pgdir_pa;
     vm_space_t *vm_space;
+    uint32_t cwd_ino;
 
 } pcb_t;
 

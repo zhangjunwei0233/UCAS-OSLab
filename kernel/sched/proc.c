@@ -7,6 +7,7 @@
 #include <os/task.h>
 #include <os/uaccess.h>
 #include <os/cross_proc.h>
+#include <os/fs.h>
 #include <printk.h>
 #include <os/loader.h>
 #include <pgtable.h>
@@ -92,6 +93,7 @@ static pcb_t *sched_alloc_pcb(void)
             list_init(&slot->list);
             list_init(&slot->wait_list);
             slot->last_hart = NR_CPUS;
+            slot->cwd_ino = FS_ROOT_INO;
             return slot;
         }
     }
@@ -350,6 +352,7 @@ pid_t do_exec(char *name, int argc, char *argv[])
     }
     new_task->affinity_mask = inherit_mask;
     new_task->last_hart = NR_CPUS;
+    new_task->cwd_ino = current_running->cwd_ino;
 
     // Initialize user stack (pass parameters)
     reg_t arg0 = 0, arg1 = 0;

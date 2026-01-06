@@ -442,6 +442,45 @@ int main(void)
                     }
                 }
             }
+        } else if (strcmp(argv[0], "mkfs") == 0) {
+            if (sys_mkfs() < 0) {
+                printf("mkfs: failed\n");
+            }
+        } else if (strcmp(argv[0], "statfs") == 0) {
+            if (sys_statfs() < 0) {
+                printf("statfs: failed\n");
+            }
+        } else if (strcmp(argv[0], "cd") == 0) {
+            char *target = argc >= 2 ? argv[1] : NULL;
+            if (sys_cd(target) < 0) {
+                printf("cd: %s: failed\n", target == NULL ? "" : target);
+            }
+        } else if (strcmp(argv[0], "mkdir") == 0) {
+            if (argc != 2) {
+                printf("Usage: mkdir <dir>\n");
+            } else if (sys_mkdir(argv[1]) < 0) {
+                printf("mkdir: cannot create %s\n", argv[1]);
+            }
+        } else if (strcmp(argv[0], "rmdir") == 0) {
+            if (argc != 2) {
+                printf("Usage: rmdir <dir>\n");
+            } else if (sys_rmdir(argv[1]) < 0) {
+                printf("rmdir: failed to remove %s\n", argv[1]);
+            }
+        } else if (strcmp(argv[0], "ls") == 0) {
+            int option = 0;
+            char *target = NULL;
+            if (argc >= 2 && strcmp(argv[1], "-l") == 0) {
+                option = 1;
+                if (argc >= 3) {
+                    target = argv[2];
+                }
+            } else if (argc >= 2) {
+                target = argv[1];
+            }
+            if (sys_ls(target, option) < 0) {
+                printf("ls: failed\n");
+            }
         } else {
             printf("unknown command: %s\n", argv[0]);
         }

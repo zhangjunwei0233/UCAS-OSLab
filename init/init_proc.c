@@ -2,6 +2,7 @@
 #include <os/string.h>
 #include <os/mm.h>
 #include <os/sched.h>
+#include <os/fs.h>
 
 /*
  *  Initialize idle processes' pcb blocks
@@ -25,6 +26,7 @@ void setup_idle_pcbs(void)
         idle->wakeup_time = 0;
         idle->last_hart = hart;
         idle->affinity_mask = (hart < 64) ? (1UL << hart) : 0;
+        idle->cwd_ino = FS_ROOT_INO;
         ptr_t stack_base = allocPage(1);
         ptr_t stack_top = stack_base + PAGE_SIZE;
         pid0_stack[hart] = stack_top;
