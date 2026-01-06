@@ -83,3 +83,27 @@ a static variable in `kernel/fs/fs.c`
 A new `cwd_ino` field is added to PCB blocks (`include/os/sched.h`) to track the working dir of each process. Is is
 initialized to `FS_ROOT_INO` on create and is inherited during exec.
 
+## Task 2: File Operations
+
+- Each PCB now embeds a `fdesc_t fds[NUM_FDESCS]` table. 
+
+```C
+typedef struct fdesc {
+    int used;
+    int flags;  // Open mode (read-only, write-only, read/write)
+    uint32_t ino;  // inode number
+    uint32_t offset;  // record cursor in file
+} fdesc_t;
+```
+- File data still uses the eight direct blocks defined by `FS_MAX_FILE_BLOCKS`.
+New helpers `fs_inode_ensure_block`, `fs_file_read`, and `fs_file_write` translate logical offsets,
+allocate blocks on demand, zero-fill them, and copy buffers with `copy_{from,to}_user`.
+Metadata/bitmaps are flushed right after writes so power loss does not corrupt the filesystem.
+
+- `do_open` resolves the path relative to the caller’s `cwd_ino`.
+    - Opening in a write-capable mode will create the file if it does not exist (and insert a dentry into the parent directory);
+    - opening read-only requires the file to be present. Reads and writes advance the descriptor offset automatically.
+
+- The user shell now exposes `touch` and `cat`.
+    - `touch <file>` simply opens the file read/write and closes it to force creation. 
+    - `cat <file>` streams the contents to stdout via repeated `sys_read` calls.

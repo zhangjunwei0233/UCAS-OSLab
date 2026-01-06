@@ -481,16 +481,53 @@ int main(void)
             if (sys_ls(target, option) < 0) {
                 printf("ls: failed\n");
             }
+        } else if (strcmp(argv[0], "touch") == 0) {
+            if (argc < 2) {
+                printf("Usage: touch <file>...\n");
+            } else {
+                for (int i = 1; i < argc; ++i) {
+                    // Try to open with WRITE permission
+                    int fd = sys_open(argv[i], O_RDWR);
+                    if (fd < 0) {
+                        printf("touch: cannot create %s\n", argv[i]);
+                        break;
+                    }
+                    // Close file
+                    sys_close(fd);
+                }
+            }
+        } else if (strcmp(argv[0], "cat") == 0) {
+            if (argc != 2) {
+                printf("Usage: cat <file>\n");
+            } else {
+                // Open the file in RDONLY mode
+                int fd = sys_open(argv[1], O_RDONLY);
+                if (fd < 0) {
+                    printf("cat: cannot open %s\n", argv[1]);
+                } else {
+                    char cat_buf[64];
+                    // Read lines to a buffer then print to console
+                    while (1) {
+                        int ret = sys_read(fd, cat_buf, sizeof(cat_buf));
+                        if (ret < 0) {
+                            printf("cat: read error\n");
+                            break;
+                        }
+                        if (ret == 0) {
+                            break;
+                        }
+                        for (int i = 0; i < ret; ++i) {
+                            printf("%c", cat_buf[i]);
+                        }
+                    }
+                    // Close file
+                    sys_close(fd);
+                }
+            }
         } else {
             printf("unknown command: %s\n", argv[0]);
         }
         sys_reflush();
-
-        /************************************************************/
-        // TODO [P6-task1]: mkfs, statfs, cd, mkdir, rmdir, ls
-
-        // TODO [P6-task2]: touch, cat, ln, ls -l, rm
-        /************************************************************/
     }
 
     return 0;

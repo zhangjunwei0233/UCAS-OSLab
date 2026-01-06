@@ -324,6 +324,253 @@ static int fs_inode_get_block(const inode_t *inode, uint32_t block_idx, uint32_t
 }
 
 /**
+ * fs_zero_block - Clear a filesystem block on disk.
+ * @block_no: Data block index.
+ *
+ * Return: 0 on success, -1 when the block index is invalid or I/O fails.
+ */
+static int fs_zero_block(uint32_t block_no)
+{
+    uint8_t block[FS_BLOCK_SIZE];
+    memset(block, 0, sizeof(block));
+    return fs_write_block(block_no, block);
+}
+
+/**
+ * fs_inode_ensure_block - Make sure a logical block exists for writes.
+ * @inode: Target inode.
+ * @block_idx: Logical block index to ensure.
+ * @block_no: Output physical block number.
+ * @allocated: Optional output flag when new blocks are allocated.
+ *
+ * The helper may expand @inode by allocating new direct blocks (zeroed on
+ * disk) so that @block_idx becomes addressable.
+ *
+ * Return: 0 when the block is ready, -1 when the request cannot be honored.
+ */
+static int fs_inode_ensure_block(inode_t *inode, uint32_t block_idx,
+                                 uint32_t *block_no, int *allocated)
+{
+    if (inode == NULL || block_no == NULL) {
+        return -1;
+    }
+    if (block_idx >= FS_MAX_FILE_BLOCKS) {
+        return -1;
+    }
+    int newly = 0;
+    while (inode->block_cnt <= block_idx) {
+        int new_block = fs_alloc_block();
+        if (new_block < 0) {
+            return -1;
+        }
+        inode->direct[inode->block_cnt++] = (uint32_t)new_block;
+        if (fs_zero_block((uint32_t)new_block) != 0) {
+            return -1;
+        }
+        newly = 1;
+    }
+    if (allocated != NULL && newly) {
+        *allocated = 1;
+    }
+    *block_no = inode->direct[block_idx];
+    return 0;
+}
+
+/**
+ * fs_fd_alloc - Obtain a free descriptor slot for a PCB.
+ * @task: Target process.
+ * @fd_out: Returned descriptor index.
+ *
+ * Return: Pointer to descriptor on success, NULL on exhaustion.
+ */
+static fdesc_t *fs_fd_alloc(pcb_t *task, int *fd_out)
+{
+    if (task == NULL || fd_out == NULL) {
+        return NULL;
+    }
+    for (int i = 0; i < NUM_FDESCS; ++i) {
+        if (!task->fds[i].used) {
+            task->fds[i].used = 1;
+            task->fds[i].flags = 0;
+            task->fds[i].ino = 0;
+            task->fds[i].offset = 0;
+            *fd_out = i;
+            return &task->fds[i];
+        }
+    }
+    return NULL;
+}
+
+/**
+ * fs_fd_get - Locate a descriptor entry.
+ * @task: Process that owns the descriptor.
+ * @fd: Descriptor index.
+ *
+ * Return: Descriptor pointer or NULL on invalid input.
+ */
+static fdesc_t *fs_fd_get(pcb_t *task, int fd)
+{
+    if (task == NULL || fd < 0 || fd >= NUM_FDESCS) {
+        return NULL;
+    }
+    if (!task->fds[fd].used) {
+        return NULL;
+    }
+    return &task->fds[fd];
+}
+
+/**
+ * fs_fd_release - Free a descriptor slot.
+ * @task: Owning PCB.
+ * @fd: Descriptor index.
+ */
+static void fs_fd_release(pcb_t *task, int fd)
+{
+    if (task == NULL || fd < 0 || fd >= NUM_FDESCS) {
+        return;
+    }
+    memset(&task->fds[fd], 0, sizeof(fdesc_t));
+}
+
+/**
+ * fs_file_read - Copy data from an inode into user memory.
+ * @inode: File inode.
+ * @offset: Starting offset inside the file.
+ * @buff: User buffer.
+ * @length: Requested bytes.
+ *
+ * Return: Bytes copied on success, -1 on fault or I/O failure.
+ */
+static int fs_file_read(inode_t *inode, uint32_t offset, char *buff,
+                        uint32_t length)
+{
+    if (inode == NULL || buff == NULL) {
+        return -1;
+    }
+    if (offset >= inode->size || length == 0) {
+        return 0;
+    }
+
+    // Compute copy length
+    uint32_t remaining = inode->size - offset;
+    if (remaining > length) {
+        remaining = length;
+    }
+
+    // Copy block from disk to user
+    uint32_t copied = 0;
+    uint8_t block[FS_BLOCK_SIZE];
+    while (copied < remaining) {
+        uint32_t abs_off = offset + copied;
+        uint32_t block_idx = abs_off / FS_BLOCK_SIZE;
+        uint32_t block_off = abs_off % FS_BLOCK_SIZE;
+        uint32_t chunk = remaining - copied;
+        if (chunk > FS_BLOCK_SIZE - block_off) {
+            chunk = FS_BLOCK_SIZE - block_off;
+        }
+        uint32_t block_no;
+        if (fs_inode_get_block(inode, block_idx, &block_no) != 0) {
+            return -1;
+        }
+        if (fs_read_block(block_no, block) != 0) {
+            return -1;
+        }
+        if (copy_to_user(buff + copied, block + block_off, chunk) != 0) {
+            return -1;
+        }
+        copied += chunk;
+    }
+    return (int)copied;
+}
+
+/**
+ * fs_file_write - Write user data into an inode.
+ * @inode: File inode.
+ * @offset: Starting offset in bytes.
+ * @buff: User buffer.
+ * @length: Requested byte count.
+ * @new_blocks: Optional flag set when new blocks were allocated.
+ *
+ * Return: Bytes written on success, -1 on error (state rolled back).
+ */
+static int fs_file_write(inode_t *inode, uint32_t offset, const char *buff,
+                         uint32_t length, int *new_blocks)
+{
+    if (inode == NULL || buff == NULL) {
+        return -1;
+    }
+    if (length == 0) {
+        if (new_blocks != NULL) {
+            *new_blocks = 0;
+        }
+        return 0;
+    }
+
+    uint32_t orig_blocks = inode->block_cnt;
+    uint32_t orig_size = inode->size;
+
+    uint32_t written = 0;
+    int allocated_blocks = 0;
+    uint8_t block[FS_BLOCK_SIZE];
+    while (written < length) {
+        uint32_t abs_off = offset + written;
+        uint32_t block_idx = abs_off / FS_BLOCK_SIZE;
+        uint32_t block_off = abs_off % FS_BLOCK_SIZE;
+        uint32_t chunk = length - written;
+        if (chunk > FS_BLOCK_SIZE - block_off) {
+            chunk = FS_BLOCK_SIZE - block_off;
+        }
+        uint32_t block_no;
+        int allocated = 0;
+        if (fs_inode_ensure_block(inode, block_idx, &block_no, &allocated) != 0) {
+            goto fail;
+        }
+        if (allocated) {
+            memset(block, 0, sizeof(block));
+        } else if (fs_read_block(block_no, block) != 0) {
+            goto fail;
+        }
+        if (copy_from_user(block + block_off, buff + written, chunk) != 0) {
+            goto fail;
+        }
+        if (fs_write_block(block_no, block) != 0) {
+            goto fail;
+        }
+        written += chunk;
+        if (allocated) {
+            allocated_blocks = 1;
+        }
+    }
+
+    uint32_t new_end = offset + written;
+    if (new_end > inode->size) {
+        inode->size = new_end;
+    }
+    inode->mtime = fs_timestamp();
+
+    if (new_blocks != NULL) {
+        *new_blocks = allocated_blocks;
+    }
+    return (int)written;
+
+fail:
+    // Free the newly allocated blocks and return
+    for (uint32_t i = orig_blocks; i < inode->block_cnt; ++i) {
+        uint32_t blk = inode->direct[i];
+        if (blk != 0) {
+            fs_free_block(blk);
+            inode->direct[i] = 0;
+        }
+    }
+    inode->block_cnt = orig_blocks;
+    inode->size = orig_size;
+    if (new_blocks != NULL) {
+        *new_blocks = 0;
+    }
+    return -1;
+}
+
+/**
  * fs_dir_lookup - Search a directory for a name.
  * @dir: Directory inode.
  * @name: Entry name to find.
@@ -1019,31 +1266,179 @@ int do_ls(char *path, int option)
 
 int do_open(char *path, int mode)
 {
-    (void)path;
-    (void)mode;
-    return -1;
+    if (!fs_ready || current_running == NULL) {
+        return -1;
+    }
+    if (mode != O_RDONLY && mode != O_WRONLY && mode != O_RDWR) {
+        return -1;
+    }
+
+    char kpath[FS_MAX_PATH_LEN];
+    if (fs_copy_path(path, kpath, sizeof(kpath)) != 0 || kpath[0] == '\0') {
+        return -1;
+    }
+
+    // Allocate a free fd
+    int fd_idx;
+    fdesc_t *desc = fs_fd_alloc(current_running, &fd_idx);
+    if (desc == NULL) {
+        return -1;
+    }
+
+    // Try to resolve file path
+    uint32_t start = current_running->cwd_ino;
+    inode_t *target;
+    if (fs_lookup_path(start, kpath, &target) != 0) {  // Target doesn't exist
+        // If in RDONLY mode, unable to create
+        if (mode == O_RDONLY) {
+            fs_fd_release(current_running, fd_idx);
+            return -1;
+        }
+
+        // Else Try to create one
+        char work[FS_MAX_PATH_LEN];
+        strcpy(work, kpath);
+        inode_t *parent;
+        char leaf[FS_MAX_NAME_LEN];
+        if (fs_resolve_parent(work, &parent, leaf, start) != 0) {
+            fs_fd_release(current_running, fd_idx);
+            return -1;
+        }
+        dentry_t existing;
+        if (fs_dir_lookup(parent, leaf, &existing, NULL, NULL) == 0) {
+            fs_fd_release(current_running, fd_idx);
+            return -1;
+        }
+        int new_ino = fs_alloc_inode();
+        if (new_ino < 0) {
+            fs_fd_release(current_running, fd_idx);
+            return -1;
+        }
+        inode_t *node = &inode_table[new_ino];
+        node->type = FS_TYPE_FILE;
+        node->size = 0;
+        node->nlink = 1;
+        node->block_cnt = 0;
+        node->ctime = node->mtime = fs_timestamp();
+        memset(node->direct, 0, sizeof(node->direct));
+        node->indirect = 0;
+        if (fs_dir_add_entry(parent, leaf, node->ino, FS_TYPE_FILE) != 0) {
+            fs_free_inode(node->ino);
+            fs_fd_release(current_running, fd_idx);
+            return -1;
+        }
+        parent->mtime = fs_timestamp();
+        target = node;
+
+        fs_flush_inode_bitmap();
+        fs_flush_sector_bitmap();
+        fs_flush_inode_table();
+    } else if (target->type != FS_TYPE_FILE) {  // Target is not a file
+        fs_fd_release(current_running, fd_idx);
+        return -1;
+    }
+
+    // Write to fd
+    desc->flags = mode;
+    desc->ino = target->ino;
+    desc->offset = 0;
+    return fd_idx;
 }
 
 int do_read(int fd, char *buff, int length)
 {
-    (void)fd;
-    (void)buff;
-    (void)length;
-    return -1;
+    if (!fs_ready || current_running == NULL || buff == NULL || length < 0) {
+        return -1;
+    }
+    if (length == 0) {
+        return 0;
+    }
+
+    // Locate the fd
+    fdesc_t *desc = fs_fd_get(current_running, fd);
+    if (desc == NULL) {
+        return -1;
+    }
+
+    // Check for read permission
+    if (desc->flags != O_RDONLY && desc->flags != O_RDWR) {
+        return -1;
+    }
+
+    // Ensure inode is valid
+    if (!fs_inode_used(desc->ino)) {
+        return -1;
+    }
+
+    // Read file to buffer
+    inode_t *inode = &inode_table[desc->ino];
+    int ret = fs_file_read(inode, desc->offset, buff, (uint32_t)length);
+    if (ret < 0) {
+        return -1;
+    }
+
+    // Record offset to fd
+    desc->offset += (uint32_t)ret;
+    return ret;
 }
 
 int do_write(int fd, char *buff, int length)
 {
-    (void)fd;
-    (void)buff;
-    (void)length;
-    return -1;
+    if (!fs_ready || current_running == NULL || buff == NULL || length < 0) {
+        return -1;
+    }
+    if (length == 0) {
+        return 0;
+    }
+
+    // Locate the fd
+    fdesc_t *desc = fs_fd_get(current_running, fd);
+    if (desc == NULL) {
+        return -1;
+    }
+
+    // Check for write permission
+    if (desc->flags == O_RDONLY) {
+        return -1;
+    }
+
+    // Unsure inode is valid
+    if (!fs_inode_used(desc->ino)) {
+        return -1;
+    }
+
+    // Write to file
+    inode_t *inode = &inode_table[desc->ino];
+    int new_blocks = 0;
+    int ret = fs_file_write(inode, desc->offset, buff, (uint32_t)length, &new_blocks);
+    if (ret < 0) {
+        return -1;
+    }
+
+    // Record offset to fd
+    desc->offset += (uint32_t)ret;
+
+    // Flush changes to disk
+    fs_flush_inode_table();
+    if (new_blocks) {
+        fs_flush_sector_bitmap();
+    }
+    return ret;
 }
 
 int do_close(int fd)
 {
-    (void)fd;
-    return -1;
+    if (!fs_ready || current_running == NULL) {
+        return -1;
+    }
+    fdesc_t *desc = fs_fd_get(current_running, fd);
+    if (desc == NULL) {
+        return -1;
+    }
+
+    // Release the fd
+    fs_fd_release(current_running, fd);
+    return 0;
 }
 
 int do_ln(char *src_path, char *dst_path)

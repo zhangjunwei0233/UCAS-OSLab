@@ -94,7 +94,10 @@ typedef struct inode {
 } inode_t;
 
 typedef struct fdesc {
-    // TODO [P6-task2]: Implement the data structure of file descriptor
+    int used;
+    int flags;  // Open mode (read-only, write-only, read/write)
+    uint32_t ino;  // inode number
+    uint32_t offset;  // record cursor in file
 } fdesc_t;
 
 /* modes of do_open */
