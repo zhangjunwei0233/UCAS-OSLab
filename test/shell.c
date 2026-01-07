@@ -496,6 +496,17 @@ int main(void)
                     sys_close(fd);
                 }
             }
+        } else if (strcmp(argv[0], "rm") == 0) {
+            if (argc < 2) {
+                printf("Usage: rm <file>...\n");
+            } else {
+                for (int i = 1; i < argc; ++i) {
+                    if (sys_rm(argv[i]) < 0) {
+                        printf("rm: cannot remove %s\n", argv[i]);
+                        break;
+                    }
+                }
+            }
         } else if (strcmp(argv[0], "cat") == 0) {
             if (argc != 2) {
                 printf("Usage: cat <file>\n");

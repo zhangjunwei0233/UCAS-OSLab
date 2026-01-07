@@ -123,3 +123,11 @@ Metadata/bitmaps are flushed right after writes so power loss does not corrupt t
     1. Create a file, write a 16B block at the head, `lseek` to `128MB - 4KiB`, and write the tail block.
     2. Reopen the file, verify the head and tail patterns, and confirm that the blocks in the middle read
        back as zeros without ever being allocated.
+
+## Task 3: A-core additions - Other requirements
+
+- Added `rm` command support in shell. It resolves the file path to ensure input is a existing file.
+  Then removes its dentry inside parent dir and decreases hard link count.
+  If hard link count reaches zero, the file's inode and data blocks will get released.
+
+

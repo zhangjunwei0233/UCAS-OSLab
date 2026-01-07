@@ -1854,13 +1854,72 @@ int do_ln(char *src_path, char *dst_path)
 }
 
 /**
- * do_rm - Placeholder for file removal.
- * @path: Path to remove.
+ * do_rm - Remove a regular file and reclaim its resources.
+ * @path: Path to unlink relative to cwd (absolute supported).
  */
 int do_rm(char *path)
 {
-    (void)path;
-    return -1;
+    if (!fs_ready || current_running == NULL) {
+        return -1;
+    }
+    char kpath[FS_MAX_PATH_LEN];
+    if (fs_copy_path(path, kpath, sizeof(kpath)) != 0 || kpath[0] == '\0') {
+        return -1;
+    }
+
+    // Resolve parent/leaf so we can edit the containing directory.
+    inode_t *parent;
+    char leaf[FS_MAX_NAME_LEN];
+    uint32_t start = current_running->cwd_ino;
+    if (fs_resolve_parent(kpath, &parent, leaf, start) != 0) {
+        return -1;
+    }
+    if (parent->type != FS_TYPE_DIR) {
+        return -1;
+    }
+
+    // Locate the dentry we are going to remove.
+    dentry_t entry;
+    uint32_t block_idx, entry_idx;
+    if (fs_dir_lookup(parent, leaf, &entry, &block_idx, &entry_idx) != 0) {
+        return -1;
+    }
+    if (entry.type != FS_TYPE_FILE) {
+        return -1;
+    }
+    if (!fs_inode_used(entry.ino)) {
+        return -1;
+    }
+    inode_t *node = &inode_table[entry.ino];
+
+    // Remove the entry from the parent directory.
+    if (fs_dir_remove_entry(parent, block_idx, entry_idx) != 0) {
+        return -1;
+    }
+    parent->mtime = fs_timestamp();
+
+    // Drop the link and free inode/blocks if this was the last one.
+    if (node->nlink == 0) {
+        return -1;
+    }
+    node->nlink--;
+    node->mtime = fs_timestamp();
+    int freed_inode = 0;
+    uint32_t old_blocks = node->block_cnt;
+    if (node->nlink == 0) {
+        fs_inode_truncate(node, 0);
+        fs_free_inode(node->ino);
+        freed_inode = 1;
+    }
+
+    fs_flush_inode_table();
+    if (freed_inode) {
+        fs_flush_inode_bitmap();
+        if (old_blocks > 0) {
+            fs_flush_sector_bitmap();
+        }
+    }
+    return 0;
 }
 
 /**
