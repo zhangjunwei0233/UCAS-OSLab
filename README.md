@@ -130,4 +130,5 @@ Metadata/bitmaps are flushed right after writes so power loss does not corrupt t
   Then removes its dentry inside parent dir and decreases hard link count.
   If hard link count reaches zero, the file's inode and data blocks will get released.
 
-
+- Added `ln src dst` command support in shell. It creates a hard link from src to dst by adding a dentry
+  into dst's parent folder with dst's name and src's inode. Then increases the hard link count of this inode.

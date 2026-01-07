@@ -496,6 +496,12 @@ int main(void)
                     sys_close(fd);
                 }
             }
+        } else if (strcmp(argv[0], "ln") == 0) {
+            if (argc != 3) {
+                printf("Usage: ln <src> <dst>\n");
+            } else if (sys_ln(argv[1], argv[2]) < 0) {
+                printf("ln: failed to link %s -> %s\n", argv[1], argv[2]);
+            }
         } else if (strcmp(argv[0], "rm") == 0) {
             if (argc < 2) {
                 printf("Usage: rm <file>...\n");

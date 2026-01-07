@@ -1004,26 +1004,32 @@ static void fs_set_dentry(dentry_t *entry, uint32_t ino, const char *name,
  * @name: Entry name.
  * @ino: Target inode number.
  * @type: Entry type.
+ * @alloc_changed: Optional output set when new sectors were allocated.
  *
  * Return: 0 on success or -1 on failure (no space, duplicate, etc.).
  */
 static int fs_dir_add_entry(inode_t *dir, const char *name, uint32_t ino,
-                            fs_ftype_t type)
+                            fs_ftype_t type, int *alloc_changed)
 {
     uint8_t *block = fs_block_buf;
     size_t name_len = strlen(name);
     if (name_len == 0 || name_len >= FS_MAX_NAME_LEN) {
         return -1;
     }
+    if (alloc_changed != NULL) {
+        *alloc_changed = 0;
+    }
     for (uint32_t b = 0;; ++b) {
         uint32_t block_no;
         int new_block = (b >= dir->block_cnt);
+        int block_alloc = 0;
         if (new_block) {
-        if (fs_inode_ensure_block(dir, b, &block_no, NULL, NULL) != 0) {
-            return -1;
-        }
-        dir->size = dir->block_cnt * FS_BLOCK_SIZE;
-        memset(block, 0, FS_BLOCK_SIZE);
+            if (fs_inode_ensure_block(dir, b, &block_no, NULL,
+                                      alloc_changed ? &block_alloc : NULL) != 0) {
+                return -1;
+            }
+            dir->size = dir->block_cnt * FS_BLOCK_SIZE;
+            memset(block, 0, FS_BLOCK_SIZE);
         } else {
             int ret = fs_inode_get_block(dir, b, &block_no);
             if (ret < 0 || ret == FS_BLOCK_MISSING) {
@@ -1041,6 +1047,9 @@ static int fs_dir_add_entry(inode_t *dir, const char *name, uint32_t ino,
                     return -1;
                 }
                 dir->mtime = fs_timestamp();
+                if (alloc_changed != NULL && block_alloc) {
+                    *alloc_changed = 1;
+                }
                 return 0;
             }
         }
@@ -1525,7 +1534,7 @@ int do_mkdir(char *path)
         fs_free_inode((uint32_t)new_ino);
         return -1;
     }
-    if (fs_dir_add_entry(parent, leaf, node->ino, FS_TYPE_DIR) != 0) {
+    if (fs_dir_add_entry(parent, leaf, node->ino, FS_TYPE_DIR, NULL) != 0) {
         fs_free_block((uint32_t)data_block);
         fs_free_inode((uint32_t)new_ino);
         return -1;
@@ -1706,7 +1715,7 @@ int do_open(char *path, int mode)
         node->block_cnt = 0;
         node->ctime = node->mtime = fs_timestamp();
         fs_inode_reset_blocks(node);
-        if (fs_dir_add_entry(parent, leaf, node->ino, FS_TYPE_FILE) != 0) {
+        if (fs_dir_add_entry(parent, leaf, node->ino, FS_TYPE_FILE, NULL) != 0) {
             fs_free_inode(node->ino);
             fs_fd_release(current_running, fd_idx);
             return -1;
@@ -1842,15 +1851,70 @@ int do_close(int fd)
 }
 
 /**
- * do_ln - Placeholder for hard-link creation.
- * @src_path: Existing file path.
- * @dst_path: New link path.
+ * do_ln - Create a hard link to an existing regular file.
+ * @src_path: Source file path to link from.
+ * @dst_path: Destination path for the new dentry.
  */
 int do_ln(char *src_path, char *dst_path)
 {
-    (void)src_path;
-    (void)dst_path;
-    return -1;
+    if (!fs_ready || current_running == NULL) {
+        return -1;
+    }
+
+    char src_kpath[FS_MAX_PATH_LEN];
+    char dst_kpath[FS_MAX_PATH_LEN];
+    if (fs_copy_path(src_path, src_kpath, sizeof(src_kpath)) != 0 ||
+        src_kpath[0] == '\0') {
+        return -1;
+    }
+    if (fs_copy_path(dst_path, dst_kpath, sizeof(dst_kpath)) != 0 ||
+        dst_kpath[0] == '\0') {
+        return -1;
+    }
+
+    // Locate src file
+    uint32_t start = current_running->cwd_ino;
+    inode_t *src_inode;
+    if (fs_lookup_path(start, src_kpath, &src_inode) != 0) {
+        return -1;
+    }
+    if (!fs_inode_used(src_inode->ino) || src_inode->type != FS_TYPE_FILE) {
+        return -1;
+    }
+
+    // Resolve dst path to parent and leaf
+    char dst_work[FS_MAX_PATH_LEN];
+    strcpy(dst_work, dst_kpath);
+    inode_t *parent;
+    char leaf[FS_MAX_NAME_LEN];
+    if (fs_resolve_parent(dst_work, &parent, leaf, start) != 0) {
+        return -1;
+    }
+    if (parent->type != FS_TYPE_DIR) {
+        return -1;
+    }
+
+    // Ensure dst leaf does not exist
+    dentry_t existing;
+    if (fs_dir_lookup(parent, leaf, &existing, NULL, NULL) == 0) {
+        return -1;
+    }
+
+    // Add dst leaf entry to its parent with src's ino
+    int dir_new_blocks = 0;
+    if (fs_dir_add_entry(parent, leaf, src_inode->ino, FS_TYPE_FILE,
+                         &dir_new_blocks) != 0) {
+        return -1;
+    }
+
+    // Increase src's inode's hard link count
+    src_inode->nlink++;
+    src_inode->mtime = fs_timestamp();
+    fs_flush_inode_table();
+    if (dir_new_blocks) {
+        fs_flush_sector_bitmap();
+    }
+    return 0;
 }
 
 /**
