@@ -38,14 +38,15 @@ typedef struct superblock {
 ```
 
 ```C
-typedef struct inode { // A total of 64B
+typedef struct inode { // 64B
     uint32_t ino;
     uint32_t type;
     uint32_t size;
     uint32_t nlink;
     uint32_t block_cnt;
-    uint32_t direct[FS_MAX_FILE_BLOCKS];
+    uint32_t direct[FS_NUM_DIRECT];
     uint32_t indirect;
+    uint32_t double_indirect;
     uint32_t ctime;
     uint32_t mtime;
 } inode_t;
@@ -95,9 +96,15 @@ typedef struct fdesc {
     uint32_t offset;  // record cursor in file
 } fdesc_t;
 ```
-- File data still uses the eight direct blocks defined by `FS_MAX_FILE_BLOCKS`.
-New helpers `fs_inode_ensure_block`, `fs_file_read`, and `fs_file_write` translate logical offsets,
-allocate blocks on demand, zero-fill them, and copy buffers with `copy_{from,to}_user`.
+- Data blocks use a mix of seven direct pointers plus single- and double-indirect tables.
+This gives every inode `FS_MAX_FILE_BLOCKS = 7 + 1024 + 1024^2` addressable blocks (over 4GiB).
+New helpers `fs_inode_ensure_block`, `fs_inode_release_block`, `fs_file_read`, and `fs_file_write`
+translate logical offsets, lazily allocate blocks, support holes, and copy buffers with
+`copy_{from,to}_user`. Sparse areas never allocate storage and transparently read back as zeros.
+
+- Large seeks are supported through the new `do_lseek`/`sys_lseek` pair. User programs can position
+their descriptor offsets relative to `SEEK_SET`, `SEEK_CUR`, or `SEEK_END`, which allows the big-file
+test to jump to the tail of a 128MB file without writing the whole middle portion.
 Metadata/bitmaps are flushed right after writes so power loss does not corrupt the filesystem.
 
 - `do_open` resolves the path relative to the caller’s `cwd_ino`.
@@ -107,3 +114,12 @@ Metadata/bitmaps are flushed right after writes so power loss does not corrupt t
 - The user shell now exposes `touch` and `cat`.
     - `touch <file>` simply opens the file read/write and closes it to force creation. 
     - `cat <file>` streams the contents to stdout via repeated `sys_read` calls.
+
+## Task 3: A-core additions - Big file support
+
+- The filesystem can now handle large files (≥128MB) thanks to indirect addressing and sparse writes.
+  Directories can grow past the earlier eight-direct-block ceiling because they reuse the same helper.
+- Added `test/test_project6/bigfile.c`, which performs the following steps entirely via syscalls:
+    1. Create a file, write a 16B block at the head, `lseek` to `128MB - 4KiB`, and write the tail block.
+    2. Reopen the file, verify the head and tail patterns, and confirm that the blocks in the middle read
+       back as zeros without ever being allocated.

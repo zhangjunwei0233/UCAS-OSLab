@@ -23,9 +23,16 @@
 
 #define FS_MAX_INODES          ((FS_INODE_TABLE_SECTORS * SECTOR_SIZE) / 64)
 #define FS_MAX_DENTRIES_PER_BLOCK (FS_BLOCK_SIZE / 32)
-#define FS_MAX_FILE_BLOCKS     8  /* number of direct blocks for now */
+#define FS_NUM_DIRECT          7
+#define FS_PTRS_PER_BLOCK      (FS_BLOCK_SIZE / sizeof(uint32_t))
+#define FS_SINGLE_INDIRECT_CAP FS_PTRS_PER_BLOCK
+#define FS_DOUBLE_INDIRECT_CAP (FS_PTRS_PER_BLOCK * FS_PTRS_PER_BLOCK)
+#define FS_MAX_FILE_BLOCKS     (FS_NUM_DIRECT + FS_SINGLE_INDIRECT_CAP + \
+                                FS_DOUBLE_INDIRECT_CAP)
 #define FS_MAX_NAME_LEN        24
 #define FS_ROOT_INO            0
+
+#define FS_INVALID_BLOCK       0xffffffffu
 
 /* macros of file system */
 #define SUPERBLOCK_MAGIC 0xDF4C4459
@@ -86,8 +93,9 @@ typedef struct inode {
     uint32_t nlink;  // hard-link count for dir link cound and deletion
 
     uint32_t block_cnt;  // number of datablocks used
-    uint32_t direct[FS_MAX_FILE_BLOCKS];
+    uint32_t direct[FS_NUM_DIRECT];
     uint32_t indirect;
+    uint32_t double_indirect;
 
     uint32_t ctime;
     uint32_t mtime;

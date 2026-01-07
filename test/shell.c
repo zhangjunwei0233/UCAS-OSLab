@@ -505,9 +505,14 @@ int main(void)
                 if (fd < 0) {
                     printf("cat: cannot open %s\n", argv[1]);
                 } else {
+                    const int max_lines = 10;
+                    const size_t max_bytes = (size_t)max_lines * 128;
                     char cat_buf[64];
+                    int printed_lines = 0;
+                    size_t printed_bytes = 0;
+                    int truncated = 0;
                     // Read lines to a buffer then print to console
-                    while (1) {
+                    while (!truncated) {
                         int ret = sys_read(fd, cat_buf, sizeof(cat_buf));
                         if (ret < 0) {
                             printf("cat: read error\n");
@@ -517,8 +522,20 @@ int main(void)
                             break;
                         }
                         for (int i = 0; i < ret; ++i) {
-                            printf("%c", cat_buf[i]);
+                            char ch = cat_buf[i];
+                            printf("%c", ch);
+                            printed_bytes++;
+                            if (ch == '\n') {
+                                printed_lines++;
+                            }
+                            if (printed_lines >= max_lines || printed_bytes >= max_bytes) {
+                                truncated = 1;
+                                break;
+                            }
                         }
+                    }
+                    if (truncated) {
+                        printf("\n[cat] output truncated after %d lines\n", max_lines);
                     }
                     // Close file
                     sys_close(fd);
