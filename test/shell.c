@@ -471,7 +471,7 @@ int main(void)
             int option = 0;
             char *target = NULL;
             if (argc >= 2 && strcmp(argv[1], "-l") == 0) {
-                option = 1;
+                option = LS_OPT_LONG;
                 if (argc >= 3) {
                     target = argv[2];
                 }

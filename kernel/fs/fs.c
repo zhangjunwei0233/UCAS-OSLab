@@ -1601,13 +1601,37 @@ int do_rmdir(char *path)
 }
 
 /**
+ * fs_print_ls_entry - Emit directory listing output for a single entry.
+ * @inode: Inode backing the entry.
+ * @name: Printable name for the entry.
+ * @long_mode: Non-zero to print inode/link/size metadata, zero for names only.
+ */
+static void fs_print_ls_entry(const inode_t *inode, const char *name, int long_mode)
+{
+    if (inode == NULL || name == NULL) {
+        return;
+    }
+    if (!long_mode) {
+        if (inode->type == FS_TYPE_DIR) {
+            printk("%s/  ", name);
+        } else {
+            printk("%s  ", name);
+        }
+        return;
+    }
+    char type_char = (inode->type == FS_TYPE_DIR) ? 'd' : '-';
+    printk("%8u %3u %10u %c %s\n", inode->ino, inode->nlink,
+           inode->size, type_char, name);
+}
+
+/**
  * do_ls - Enumerate the contents of a directory or print a filename.
  * @path: Optional target path (NULL => cwd).
- * @option: Flags (currently unused).
+ * @option: Flags (LS_OPT_LONG for detailed metadata rows).
  */
 int do_ls(char *path, int option)
 {
-    (void)option;
+    int long_mode = (option & LS_OPT_LONG) != 0;
     char kpath[FS_MAX_PATH_LEN];
     if (path != NULL) {
         if (fs_copy_path(path, kpath, sizeof(kpath)) != 0) {
@@ -1625,7 +1649,11 @@ int do_ls(char *path, int option)
 
     // Need spectial treatment query is empty or a file
     if (target->type != FS_TYPE_DIR) {
-        printk("%s\n", query[0] == '\0' ? "." : query);
+        const char *name = (query[0] == '\0') ? "." : query;
+        fs_print_ls_entry(target, name, long_mode);
+        if (!long_mode) {
+            printk("\n");
+        }
         return 0;
     }
 
@@ -1645,11 +1673,17 @@ int do_ls(char *path, int option)
             if (entries[e].type == FS_TYPE_NONE) {
                 continue;
             }
+            uint32_t ino = entries[e].ino;
+            if (ino >= FS_MAX_INODES || !fs_inode_used(ino)) {
+                continue;
+            }
             entries[e].name[FS_MAX_NAME_LEN - 1] = '\0';
-            printk("%s  ", entries[e].name);
+            fs_print_ls_entry(&inode_table[ino], entries[e].name, long_mode);
         }
     }
-    printk("\n");
+    if (!long_mode) {
+        printk("\n");
+    }
     return 0;
 }
 

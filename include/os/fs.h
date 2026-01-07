@@ -124,6 +124,10 @@ extern int do_statfs(void);
 extern int do_cd(char *path);
 extern int do_mkdir(char *path);
 extern int do_rmdir(char *path);
+
+/* do_ls option flags */
+#define LS_OPT_LONG 0x1  /* print inode/link/size metadata */
+
 extern int do_ls(char *path, int option);
 extern int do_open(char *path, int mode);
 extern int do_read(int fd, char *buff, int length);
